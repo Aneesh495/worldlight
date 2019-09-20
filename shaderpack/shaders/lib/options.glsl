@@ -1,0 +1,16 @@
+#ifndef WORLDLIGHT_OPTIONS
+#define WORLDLIGHT_OPTIONS
+#define WL_SHADOWS
+#define WL_SKY_CLOUDS
+#define WL_REFRACTION
+#define WL_REFLECTIONS 1 // [0 1 2]
+#define WL_CONTACT
+#define WL_BOUNCE
+#define WL_RELIEF
+//#define WL_DEBUG
+#define WL_TONEMAP 1 // [0 1]
+#define WL_EXPOSURE 100 // [70 85 100 115 130]
+#define WL_FOG 100 // [50 75 100 125 150]
+#define WL_SHADOW_DISTANCE 96 // [64 96 128]
+#define WL_SHADOW_RESOLUTION 1024 // [512 1024 2048]
+#endif
