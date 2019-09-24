@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.worldlight.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["CaptureFrame"],
+  "injectors": {"defaultRequire": 1}
+}

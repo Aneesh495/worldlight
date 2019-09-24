@@ -7,6 +7,7 @@
   "authors": ["Worldlight contributors"],
   "environment": "client",
   "entrypoints": {"client": ["dev.worldlight.Worldlight"]},
+  "mixins": ["worldlight.mixins.json"],
   "license": "MIT",
   "depends": {
     "java": ">=21",
