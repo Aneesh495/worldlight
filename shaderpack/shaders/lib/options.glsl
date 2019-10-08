@@ -7,6 +7,7 @@
 #define WL_CONTACT
 #define WL_BOUNCE
 #define WL_RELIEF
+//#define WL_HISTORY
 //#define WL_DEBUG
 #define WL_TONEMAP 1 // [0 1]
 #define WL_EXPOSURE 100 // [70 85 100 115 130]

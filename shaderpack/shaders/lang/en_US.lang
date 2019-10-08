@@ -20,3 +20,4 @@ option.WL_EXPOSURE=Exposure
 option.WL_TONEMAP=Highlight shoulder
 option.WL_FOG=Atmosphere density
 option.WL_DEBUG=Lightmap and material debug
+option.WL_HISTORY=Temporal light bounce (High)

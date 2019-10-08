@@ -6,6 +6,7 @@
 #include "/lib/shadow_sample.glsl"
 #include "/lib/indirect.glsl"
 #include "/lib/brdf.glsl"
+#include "/lib/history.glsl"
 
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
@@ -14,7 +15,13 @@ uniform sampler2D colortex3;
 uniform sampler2D depthtex0;
 in vec2 wlScreenUv;
 
+#ifdef WL_HISTORY
+/* RENDERTARGETS: 0,4,5,6 */
+layout(location = 2) out vec4 bounceHistory;
+layout(location = 3) out vec4 surfaceHistory;
+#else
 /* RENDERTARGETS: 0,4 */
+#endif
 layout(location = 0) out vec4 litScene;
 layout(location = 1) out vec4 opaqueReference;
 
@@ -37,6 +44,15 @@ vec3 shadeSurface(vec3 base, int id, vec3 eye, vec3 relative, vec4 normalLight, 
     vec3 beam = directLight(base, normal, viewer, lightDir, roughness, surface.metalness, visibility * energy);
     if (id == MAT_LEAF) beam += base * energy * 0.09 * sat(dot(-normal, lightDir));
     Indirect indirect = evaluateIndirect(depthtex0, colortex1, colortex2, wlScreenUv, eye, originalNormal, lights, sun);
+#if defined(WL_HISTORY) && defined(WL_BOUNCE)
+    if (id >= 11 && id != MAT_LAVA && id != MAT_LAMP && -eye.z <= 45.0) {
+        float signature = luminance(base) * 0.59 + rainStrength * 0.26 + daylight(sun) * 0.35 +
+                          lights.x * 0.86 + lights.y * 0.73;
+        indirect.bounce = reprojectBounce(indirect.bounce, relative, originalNormal, id, signature, wlScreenUv);
+        bounceHistory = vec4(indirect.bounce, -eye.z);
+        surfaceHistory = vec4(encodeNormal(originalNormal), float(id) / 255.0, signature);
+    }
+#endif
     vec3 ambient = skyDiffuse(lights.y, normal, sun) + blockDiffuse(lights.x) + vec3(0.022, 0.023, 0.028);
     float occlusion = mix(0.48, 1.0, ao) * indirect.contact;
     vec3 reflection = atmosphere(reflect(-viewer, normal), sun, false);
@@ -53,6 +69,10 @@ vec3 shadeSurface(vec3 base, int id, vec3 eye, vec3 relative, vec4 normalLight, 
 }
 
 void main() {
+#ifdef WL_HISTORY
+    bounceHistory = vec4(0.0);
+    surfaceHistory = vec4(0.0);
+#endif
     vec4 material = texture(colortex1, wlScreenUv);
     float depth = texture(depthtex0, wlScreenUv).r;
     vec3 eye = viewPoint(wlScreenUv, depth);
