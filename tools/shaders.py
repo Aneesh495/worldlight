@@ -5,8 +5,9 @@ import re
 import shutil
 import subprocess
 import tempfile
-import zipfile
 from pathlib import Path
+
+from packaging_util import write_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 SHADERS = ROOT / "shaderpack" / "shaders"
@@ -69,21 +70,10 @@ def validate():
 
 
 def package(target):
-    target.parent.mkdir(parents=True, exist_ok=True)
-    files = {f"shaders/{path.relative_to(SHADERS).as_posix()}": path for path in SHADERS.rglob("*")
-             if path.is_file() and not path.is_symlink()}
-    files["LICENSE"] = ROOT / "LICENSE"
-    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".worldlight-", delete=False) as handle:
-        temporary = Path(handle.name)
-    try:
-        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-            for name, file in sorted(files.items()):
-                info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
-                info.external_attr = 0o100644 << 16
-                archive.writestr(info, file.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
-        temporary.replace(target)
-    finally:
-        temporary.unlink(missing_ok=True)
+    files = {f"shaders/{path.relative_to(SHADERS).as_posix()}": path.read_bytes()
+             for path in SHADERS.rglob("*") if path.is_file() and not path.is_symlink()}
+    files["LICENSE"] = (ROOT / "LICENSE").read_bytes()
+    write_archive(target, files)
 
 
 if __name__ == "__main__":
