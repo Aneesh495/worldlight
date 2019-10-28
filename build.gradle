@@ -31,7 +31,7 @@ loom {
     runs {
         client {
             runDir(providers.gradleProperty('instanceDir').getOrElse('run'))
-            ['directory', 'profile', 'source', 'pack'].each { key ->
+            ['directory', 'profile', 'source', 'pack', 'relief'].each { key ->
                 def value = providers.environmentVariable("WORLDLIGHT_CAPTURE_${key.toUpperCase(Locale.ROOT)}")
                 if (value.isPresent()) property "worldlight.capture.${key}", value.get()
             }
@@ -61,4 +61,29 @@ jar {
 tasks.withType(AbstractArchiveTask).configureEach {
     preserveFileTimestamps = false
     reproducibleFileOrder = true
+}
+
+if (providers.gradleProperty('productionCapture').isPresent()) {
+    dependencies {
+        productionRuntimeMods "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
+        productionRuntimeMods 'maven.modrinth:iris:zsoi0dso'
+        productionRuntimeMods 'maven.modrinth:sodium:u1OEbNKx'
+    }
+
+    tasks.register('captureProduction', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+        runDir.set(layout.projectDirectory.dir(providers.gradleProperty('instanceDir').get()))
+        useXVFB.set(false)
+        jvmArgs.add('-Xmx2048m')
+        ['directory', 'profile', 'source', 'pack', 'relief'].each { key ->
+            jvmArgs.add("-Dworldlight.capture.${key}=" +
+                providers.environmentVariable("WORLDLIGHT_CAPTURE_${key.toUpperCase(Locale.ROOT)}").get())
+        }
+        def releaseJar = providers.gradleProperty('releaseJar')
+        if (releaseJar.isPresent()) {
+            mods.from(file(releaseJar.get()))
+        } else {
+            dependsOn(tasks.named('remapJar'))
+            mods.from(tasks.named('remapJar').flatMap { it.archiveFile })
+        }
+    }
 }
