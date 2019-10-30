@@ -1,0 +1,54 @@
+name: Stage GitHub prerelease
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing preview tag at the tested source commit
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check tag scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "$RELEASE_TAG"
+          test "$(git rev-list -n 1 "$RELEASE_TAG")" = "$(git rev-parse HEAD)"
+          test "$(sed -n 's/^mod_version=//p' gradle.properties)" = "${RELEASE_TAG#v}"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y glslang-tools
+      - name: Build target artifacts and retain source tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          make test 2>&1 | tee source-tests.log
+          make build
+          python3 tools/release_check.py build/dist
+          mv source-tests.log build/dist/
+          git rev-parse HEAD > build/dist/SOURCE.txt
+          cd build/dist
+          sha256sum Worldlight-*.zip worldlight-client.jar source-tests.log SOURCE.txt > SHA256SUMS
+      - name: Stage assets in a GitHub release draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" build/dist/* --verify-tag --draft --prerelease \
+            --title "Worldlight ${RELEASE_TAG#v}" --notes-file docs/preview.md
