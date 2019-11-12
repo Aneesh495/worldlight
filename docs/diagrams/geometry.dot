@@ -1,0 +1,10 @@
+digraph Worldlight {
+  graph [rankdir=LR, bgcolor="#fbfaf8", pad=0.25, label="Masonry mesh", labelloc=t, fontname="Helvetica"];
+  node [shape=box, style="rounded,filled", color="#354c62", fillcolor="#ebf3f7", fontname="Helvetica"];
+  edge [color="#577792", arrowsize=0.7];
+  n0 [label="Base cube and atlas"];
+  n1 [label="Raised panel and rotated bevels"];
+  n2 [label="Parent face culling"];
+  n3 [label="Chunk rebuild"];
+  n0 -> n1 -> n2 -> n3;
+}

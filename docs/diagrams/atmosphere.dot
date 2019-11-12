@@ -1,0 +1,10 @@
+digraph Worldlight {
+  graph [rankdir=LR, bgcolor="#fbfaf8", pad=0.25, label="Atmospheric terms", labelloc=t, fontname="Helvetica"];
+  node [shape=box, style="rounded,filled", color="#354c62", fillcolor="#ebf3f7", fontname="Helvetica"];
+  edge [color="#577792", arrowsize=0.7];
+  n0 [label="View ray and sun elevation"];
+  n1 [label="Scattering and twilight"];
+  n2 [label="World-space cloud layer"];
+  n3 [label="Aerial extinction"];
+  n0 -> n1 -> n2 -> n3;
+}

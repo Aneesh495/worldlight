@@ -1,0 +1,10 @@
+digraph Worldlight {
+  graph [rankdir=LR, bgcolor="#fbfaf8", pad=0.25, label="Opaque buffers", labelloc=t, fontname="Helvetica"];
+  node [shape=box, style="rounded,filled", color="#354c62", fillcolor="#ebf3f7", fontname="Helvetica"];
+  edge [color="#577792", arrowsize=0.7];
+  n0 [label="Texture and tint"];
+  n1 [label="Linear albedo and material ID"];
+  n2 [label="World normal and lightmap"];
+  n3 [label="Deferred lighting"];
+  n0 -> n1 -> n2 -> n3;
+}
