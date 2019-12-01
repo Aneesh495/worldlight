@@ -25,12 +25,14 @@ def terminate_group(process):
             process.wait()
 
 
-def run(profile, output, pilot, width, height, dev=False, assets=None):
+def run(profile, output, pilot, width, height, dev=False, assets=None, soak=0):
     output = output.resolve()
     if output.exists():
         raise ValueError(f"Capture path already exists: {output}")
     if width < 320 or width > 1920 or height < 240 or height > 1080:
         raise ValueError("Window dimensions exceed the bounded capture profile")
+    if soak != 0 and (soak < 20 or soak > 7200 or profile == "baseline"):
+        raise ValueError("Soak requires 20 to 7200 seconds with a shader profile")
     status = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True)
     if status and not pilot:
         raise ValueError("Commit the complete source before collecting release evidence")
@@ -80,6 +82,7 @@ def run(profile, output, pilot, width, height, dev=False, assets=None):
         "WORLDLIGHT_CAPTURE_SOURCE": sha,
         "WORLDLIGHT_CAPTURE_PACK": pack_digest,
         "WORLDLIGHT_CAPTURE_RELIEF": relief_digest,
+        "WORLDLIGHT_CAPTURE_SOAK": str(soak),
     }
     command = ["./gradlew", "--console=plain", f"-PinstanceDir={stage.relative_to(ROOT)}"]
     if dev:
@@ -88,7 +91,7 @@ def run(profile, output, pilot, width, height, dev=False, assets=None):
         command.extend(["-PproductionCapture", "captureProduction"])
         if assets is not None:
             command.append(f"-PreleaseJar={assets / 'worldlight-client.jar'}")
-    deadline = time.monotonic() + 570
+    deadline = time.monotonic() + 570 + soak
     run_started = time.monotonic_ns()
     with log_path.open("x") as log, rss_path.open("x") as rss:
         rss.write("elapsed_ns,rss_bytes\n")
@@ -97,7 +100,7 @@ def run(profile, output, pilot, width, height, dev=False, assets=None):
         try:
             while process.poll() is None:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("Pinned client exceeded the 570 second build and capture deadline")
+                    raise TimeoutError(f"Pinned client exceeded the {570 + soak} second build and capture deadline")
                 pid_file = output / "pid.txt"
                 if pid_file.is_file():
                     pid = pid_file.read_text().strip()
@@ -133,9 +136,10 @@ if __name__ == "__main__":
     parser.add_argument("--width", type=int, default=960)
     parser.add_argument("--height", type=int, default=540)
     parser.add_argument("--dev", action="store_true")
+    parser.add_argument("--soak-seconds", type=int, default=0)
     parser.add_argument("--assets", type=Path)
     args = parser.parse_args()
     if args.assets and args.dev:
         parser.error("--assets requires the production launcher")
     run(args.profile, args.output, args.pilot, args.width, args.height, args.dev,
-        args.assets.resolve() if args.assets else None)
+        args.assets.resolve() if args.assets else None, args.soak_seconds)

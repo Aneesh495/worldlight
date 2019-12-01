@@ -4,9 +4,10 @@ DIST ?= build/dist
 PROFILE ?= core
 CAPTURE_DIR ?= build/measurements/$(PROFILE)
 EVIDENCE ?= build/evidence
+SOAK_SECONDS ?= 7200
 VERSION := $(shell sed -n 's/^mod_version=//p' gradle.properties)
 
-.PHONY: bootstrap doctor build test demo bench acceptance verify docs release verify-shaders demo-world capture frame-report
+.PHONY: bootstrap doctor build test demo bench acceptance verify docs release verify-shaders demo-world capture frame-report soak
 
 bootstrap:
 	$(GRADLE) --console=plain -PwithIris downloadAssets
@@ -41,6 +42,9 @@ bench:
 	$(PYTHON) tools/capture.py core "$(EVIDENCE)/core"
 	$(PYTHON) tools/evidence.py seal "$(EVIDENCE)"
 	$(PYTHON) tools/evidence.py verify "$(EVIDENCE)"
+
+soak:
+	$(PYTHON) tools/capture.py "$(PROFILE)" "$(CAPTURE_DIR)" --soak-seconds "$(SOAK_SECONDS)"
 
 frame-report: verify
 	$(PYTHON) tools/evidence.py report "$(EVIDENCE)"

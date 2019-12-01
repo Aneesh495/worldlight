@@ -25,3 +25,7 @@ A fixture or capture error leaves the world and output in separate directories. 
 ## Hardware and measurement
 
 Keep background rendering and screen settings steady during a campaign. The default window request is 960×540 logical pixels, which produces a 1920×1080 framebuffer on the tested Retina profile. Always read the actual framebuffer dimensions in the result. Sampled Java heap and resident memory are available. This capture interface exposes no per-process VRAM measurement on the tested Apple unified-memory path. The current runbook has no Windows, Linux desktop or Distant Horizons support claim.
+
+## Reload and edit campaign
+
+Run `make soak PROFILE=core CAPTURE_DIR=build/core-soak SOAK_SECONDS=7200` for the two-hour workload. The normal camera route runs first. Churn alternates two blocks in the cave and forces an Iris unload and reload every other cycle. The client records the observed block, elapsed time, render completions and sampled heap for each cycle. The launcher retains process RSS alongside it. Use `SOAK_SECONDS=24` to check the same transition sequence on a newly installed profile. A short result is a diagnostic.
