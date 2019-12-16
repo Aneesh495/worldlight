@@ -27,26 +27,29 @@ vec3 reflectedScene(vec3 origin, vec3 dir, vec3 fallback) {
     float stepLength = max(0.31, -origin.z * 0.027);
     float travel = 0.12;
     float previousSeparation = -0.08;
+    vec4 clipOrigin = gbufferProjection * vec4(origin, 1.0);
+    vec4 clipDirection = gbufferProjection * vec4(dir, 0.0);
     for (int i = 0; i < maxSteps; ++i) {
         travel += stepLength;
         stepLength *= 1.17;
         if (travel > 62.0) break;
-        vec3 point = origin + dir * travel;
-        vec3 uvz = projectView(point);
-        if (point.z >= -0.06 || !insideUV(uvz.xy)) break;
-        float depth = texture(depthtex1, uvz.xy).r;
+        float pointDepth = origin.z + dir.z * travel;
+        if (pointDepth >= -0.06) break;
+        vec4 clip = clipOrigin + clipDirection * travel;
+        vec2 uv = clip.xy / max(clip.w, 1e-6) * 0.5 + 0.5;
+        if (!insideUV(uv)) break;
+        float depth = texture(depthtex1, uv).r;
         if (depth >= 0.999999) {
             previousSeparation = -0.08;
             continue;
         }
-        vec3 scenePoint = viewPoint(uvz.xy, depth);
-        float behind = scenePoint.z - point.z;
+        float behind = viewDepth(uv, depth) - pointDepth;
         float thickness = min(0.81, 0.13 + stepLength * 0.47);
         if (i > 0 && previousSeparation < 0.0 && behind >= 0.0 && behind < thickness) {
-            vec2 edge = min(uvz.xy, 1.0 - uvz.xy);
+            vec2 edge = min(uv, 1.0 - uv);
             float confidence = smoothstep(0.018, 0.16, min(edge.x, edge.y)) *
                                (1.0 - smoothstep(0.38, 1.0, travel / 62.0));
-            return mix(fallback, texture(colortex4, uvz.xy).rgb, confidence * 0.82);
+            return mix(fallback, texture(colortex4, uv).rgb, confidence * 0.82);
         }
         previousSeparation = behind;
     }
@@ -89,7 +92,9 @@ vec4 shadeWater(vec4 base) {
     vec3 body = waterTint * (0.12 + 0.74 * access * daylight(sun)) + blockDiffuse(lm.x) * 0.04;
     vec3 through = transmitted * attenuation + body * (1.0 - attenuation);
     vec3 reflected = reflect(-v, n);
-    vec3 fallback = mix(body, atmosphere(reflected, sun, false), access * smoothstep(-0.20, 0.12, reflected.y));
+    float reflectedSky = access * smoothstep(-0.20, 0.12, reflected.y);
+    vec3 fallback = body;
+    if (reflectedSky > 0.0) fallback = mix(body, atmosphere(reflected, sun, false), reflectedSky);
     vec3 mirror = reflectedScene(eye, toViewDirection(reflected), fallback);
     float f = fresnel(vec3(0.0204), max(0.0, dot(n, v))).r;
     vec3 glint = directLight(vec3(0.0), n, v, sun, 0.18, 0.0, solarRadiance(sun) *

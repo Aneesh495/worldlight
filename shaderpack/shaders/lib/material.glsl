@@ -70,6 +70,7 @@ vec3 reliefNormal(vec3 n, vec3 relative, int id, float strength) {
 
 float surfaceWater(vec3 relative, vec3 n, float sky, Surface surface) {
     float rainAccess = wetness * daylightVisibility(sky) * smoothstep(0.45, 0.96, n.y);
+    if (rainAccess <= 0.0) return 0.0;
     float lowFrequency = periodicNoise(stableMaterialPoint(relative).xz, 4096.0);
     float puddle = smoothstep(0.50 + surface.porosity * 0.21, 0.78 + surface.porosity * 0.10, lowFrequency);
     return rainAccess * (0.23 + 0.77 * puddle);
