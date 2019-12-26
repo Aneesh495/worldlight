@@ -80,10 +80,10 @@ if (providers.gradleProperty('productionCapture').isPresent()) {
         }
         def releaseJar = providers.gradleProperty('releaseJar')
         if (releaseJar.isPresent()) {
-            mods.from(file(releaseJar.get()))
-        } else {
-            dependsOn(tasks.named('remapJar'))
-            mods.from(tasks.named('remapJar').flatMap { it.archiveFile })
+            // Loom's default mod collection includes the JAR built from this checkout.
+            mods.setFrom(configurations.productionRuntimeMods, file(releaseJar.get()))
+            jvmArgs.add("-Dworldlight.capture.jar=" +
+                providers.environmentVariable('WORLDLIGHT_CAPTURE_JAR').get())
         }
     }
 }

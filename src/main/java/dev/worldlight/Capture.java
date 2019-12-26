@@ -3,14 +3,19 @@ package dev.worldlight;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -43,6 +48,7 @@ final class Capture {
     private final long[] frames = new long[MAX_FRAMES];
     private final List<Map<String, Object>> records = new ArrayList<>();
 
+    private String loadedJarDigest;
     private boolean opened;
     private boolean finished;
     private boolean sampling;
@@ -93,6 +99,7 @@ final class Capture {
             if (!opened && client.currentScreen instanceof TitleScreen) {
                 opened = true;
                 Files.createDirectory(output);
+                loadedJarDigest = captureJarIdentity();
                 write(output.resolve("pid.txt"), ProcessHandle.current().pid() + "\n");
                 client.options.hudHidden = true;
                 client.options.setPerspective(Perspective.FIRST_PERSON);
@@ -239,6 +246,7 @@ final class Capture {
         run.put("source", source);
         run.put("relief_enabled", client.getResourcePackManager().getEnabledIds().contains("file/Worldlight-Relief.zip"));
         run.put("shader_pack_sha256", packDigest);
+        run.put("worldlight_jar_sha256", loadedJarDigest);
         run.put("relief_pack_sha256", reliefDigest);
         run.put("profile", profile);
         run.put("soak_seconds", soakSeconds);
@@ -269,6 +277,32 @@ final class Capture {
         Worldlight.LOG.info("WORLDLIGHT_COMPLETE profile={} stages={} shader_sha256={}", profile, records.size(), packDigest);
         finished = true;
         client.scheduleStop();
+    }
+
+    private static String captureJarIdentity() throws IOException {
+        FabricLoader loader = FabricLoader.getInstance();
+        var origins = loader.getModContainer("worldlight").orElseThrow().getOrigin().getPaths();
+        String expected = System.getProperty("worldlight.capture.jar", "");
+        if (expected.isEmpty() && loader.isDevelopmentEnvironment()) return null;
+        if (origins.size() != 1 || !Files.isRegularFile(origins.getFirst()) ||
+                Files.size(origins.getFirst()) > 8_000_000) {
+            throw new IllegalStateException("Capture requires one bounded production Worldlight JAR");
+        }
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+        try (var input = new DigestInputStream(Files.newInputStream(origins.getFirst()), digest)) {
+            input.transferTo(OutputStream.nullOutputStream());
+        }
+        String observed = HexFormat.of().formatHex(digest.digest());
+        if (!expected.isEmpty() && !expected.equals(observed)) {
+            throw new IllegalStateException("The loaded Worldlight JAR differs from the requested release asset");
+        }
+        Worldlight.LOG.info("WORLDLIGHT_JAR sha256={}", observed);
+        return observed;
     }
 
     private static String version(String mod) {

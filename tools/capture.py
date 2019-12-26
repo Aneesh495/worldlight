@@ -2,6 +2,7 @@
 """Run the pinned graphics client and retain independent process measurements."""
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -37,6 +38,10 @@ def run(profile, output, pilot, width, height, dev=False, assets=None, soak=0):
     if status and not pilot:
         raise ValueError("Commit the complete source before collecting release evidence")
     sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if assets is not None:
+        jar = assets / "worldlight-client.jar"
+        with jar.open("rb") as stream:
+            jar_digest = hashlib.file_digest(stream, "sha256").hexdigest()
     output.parent.mkdir(parents=True, exist_ok=True)
     runtime = ROOT / "run"
     runtime.mkdir(exist_ok=True)
@@ -90,7 +95,8 @@ def run(profile, output, pilot, width, height, dev=False, assets=None, soak=0):
     else:
         command.extend(["-PproductionCapture", "captureProduction"])
         if assets is not None:
-            command.append(f"-PreleaseJar={assets / 'worldlight-client.jar'}")
+            command.append(f"-PreleaseJar={jar}")
+            env["WORLDLIGHT_CAPTURE_JAR"] = jar_digest
     deadline = time.monotonic() + 570 + soak
     run_started = time.monotonic_ns()
     with log_path.open("x") as log, rss_path.open("x") as rss:
@@ -120,6 +126,10 @@ def run(profile, output, pilot, width, height, dev=False, assets=None, soak=0):
     live = [line for line in log.splitlines() if "WORLDLIGHT_" in line and "FAILED" not in line]
     graphics = [line for line in log.splitlines() if re.search(r"\bOpenGL (Vendor|Renderer|Version):|\bUsing shaderpack:|\bProfile:", line)]
     (output / "client-events.log").write_text("\n".join(graphics + live) + "\n")
+    if assets is not None:
+        capture = json.loads((output / "run.json").read_text())
+        if capture.get("worldlight_jar_sha256") != jar_digest:
+            raise RuntimeError(f"Loaded Worldlight JAR was not confirmed by the game. See {log_path}.")
     shutil.copyfile(rss_path, output / "rss.csv")
     (output / "pid.txt").unlink()
     shutil.rmtree(stage)
