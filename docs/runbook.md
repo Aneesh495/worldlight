@@ -29,3 +29,11 @@ Keep background rendering and screen settings steady during a campaign. The defa
 ## Reload and edit campaign
 
 Run `make soak PROFILE=core CAPTURE_DIR=build/core-soak SOAK_SECONDS=7200` for the two-hour workload. The normal camera route runs first. Churn alternates two blocks in the cave and forces an Iris unload and reload every other cycle. The client records the observed block, elapsed time, render completions and sampled heap for each cycle. The launcher retains process RSS alongside it. Use `SOAK_SECONDS=24` to check the same transition sequence on a newly installed profile. A short result is a diagnostic.
+
+## Linux integration and loaded JAR identity
+
+The manually dispatched **Linux software render smoke** workflow starts the pinned client under Xvfb using Mesa llvmpipe. It captures and verifies all twelve scenes at 480×270 and checks the fixed cave light edit. The frame clocks from this software path do not qualify for the Apple M2 timing gate.
+
+The production launcher uses the supplied release JAR as its only Worldlight mod when invoked with `--assets`. The running Fabric loader identifies and hashes the JAR it loaded. `python3 tools/evidence.py verify /path/to/campaign --jar /path/to/worldlight-client.jar` binds that observation to the supplied release artifact.
+
+For a two-hour run the verifier requires at least 228 observed transitions with no gap over 65 seconds. It compares the p90 RSS during minutes 5 through 15 with the p90 of the last ten minutes and allows up to 256 MiB of growth. It checks that the RSS sampling spans the run with adequate coverage. Short runs remain diagnostics.

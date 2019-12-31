@@ -1,13 +1,16 @@
 """Independent numerical fixtures and direct checks of shipped routing and assets."""
 import csv
+import json
 import math
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+from evidence import check_churn, mean_patch_luma
 from geometry import BLOCKS, FACES, bevel_model
 from shaders import SHADERS, presets
 
@@ -55,6 +58,36 @@ class NumericalContract(unittest.TestCase):
             self.assertGreaterEqual(depth, -1e-12)
             self.assertLessEqual(depth, 1.0 + 1e-12)
 
+    def test_water_clip_ray_matches_per_step_projection(self):
+        # A finite off-center frustum used for the independent homogeneous transform.
+        projection = ((1.21, 0, 0.20, 0), (0, 1.94, -0.13, 0),
+                      (0, 0, -1.003, -0.10015), (0, 0, -1, 0))
+
+        def transform(value):
+            return [sum(a * b for a, b in zip(row, value)) for row in projection]
+
+        origin, axis = (0.2, 0.03, -0.3, 1), (0.29, 0.31, -0.9, 0)
+        clip_origin, clip_axis = transform(origin), transform(axis)
+        travels = [0.35, 1.7, 3.2, 8.6]
+        for t in travels:
+            direct = transform([p + d * t for p, d in zip(origin, axis)])
+            stepped = [p + d * t for p, d in zip(clip_origin, clip_axis)]
+            self.assertEqual(len(direct), 4)
+            for a, b in zip(direct, stepped):
+                self.assertAlmostEqual(a, b)
+            depth = (direct[2] / direct[3]) * 0.5 + 0.5
+            recovered_z = -projection[2][3] / (2 * depth - 1 + projection[2][2])
+            self.assertAlmostEqual(recovered_z, origin[2] + t * axis[2])
+
+    def test_patch_luma_decodes_sub_up_average_and_paeth(self):
+        # Two RGB pixels per row. The expected grayscale luma comes directly from the pixels.
+        pixels = [[12, 46], [17, 67], [5, 111], [35, 90], [107, 143]]
+        filters = [[12, 46], [17, 50], [-12, 44], [33, 17], [72, 36]]
+        raw = b"".join(bytes([i, *([a & 255] * 3), *([b & 255] * 3)])
+                       for i, (a, b) in enumerate(filters))
+        self.assertAlmostEqual(mean_patch_luma(raw, 2, 5, 3, [0.5, 0, 1, 1]),
+                               sum(row[1] for row in pixels) / len(pixels))
+
     def test_texel_aligned_translation(self):
         resolution = 1024
         relative_receiver = -0.42
@@ -86,6 +119,28 @@ class NumericalContract(unittest.TestCase):
             ratios = [math.exp(-distance * coefficient) for distance in (0, 1, 3, 10, 28)]
             self.assertEqual(ratios[0], 1)
             self.assertTrue(all(a > b > 0 for a, b in zip(ratios, ratios[1:])))
+
+
+class DurabilityContract(unittest.TestCase):
+    def test_churn_distinguishes_memory_growth_and_sparse_sampling(self):
+        limits = json.loads((ROOT / "docs/experiment.json").read_text())["churn_gate"]
+        second = 10**9
+        end = 7200 * second
+        header = "cycle,elapsed_ns,block,shader_reloaded,frames,heap_used_bytes"
+        cycles = []
+        for index in range(240):
+            block = "minecraft:sea_lantern" if index % 2 else "minecraft:chiseled_stone_bricks"
+            cycles.append(f"{index + 1},{(2 + index * 30) * second},{block},{str(index % 2 == 1).lower()},60,100000000")
+        events = "\n".join(f"WORLDLIGHT_CHURN_CYCLE {row}" for row in cycles)
+        events += f"\nWORLDLIGHT_CHURN_COMPLETE cycles=240 elapsed_ns={end}"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "churn.csv").write_text("\n".join([header] + cycles) + "\n")
+            rss = [(str(t * second), "900000000", "churn") for t in range(7201)]
+            self.assertEqual(check_churn(root, 7200, events, limits, rss)["status"], "passed")
+            growing = rss[:6600] + [(t, "1300000000", phase) for t, _, phase in rss[6600:]]
+            self.assertEqual(check_churn(root, 7200, events, limits, growing)["status"], "failed")
+            self.assertEqual(check_churn(root, 7200, events, limits, rss[::5])["status"], "unverified")
 
 
 class PackContract(unittest.TestCase):
