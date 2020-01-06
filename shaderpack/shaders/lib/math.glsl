@@ -44,7 +44,7 @@ float periodicNoise(vec2 p, vec2 period) {
                mix(hash2(mod(cell + vec2(0, 1), period)), hash2(mod(cell + 1.0, period)), f.x), f.y);
 }
 
-vec2 lightCoordinates(vec2 packed) { return clamp((packed * 16.0 - 0.5) / 15.0, 0.0, 1.0); }
+vec2 lightCoordinates(vec2 atlasCoordinate) { return clamp((atlasCoordinate * 16.0 - 0.5) / 15.0, 0.0, 1.0); }
 float periodicNoise(vec2 p, float period) { return periodicNoise(p, vec2(period)); }
 float pow5(float x) { float x2 = x * x; return x2 * x2 * x; }
 #endif
