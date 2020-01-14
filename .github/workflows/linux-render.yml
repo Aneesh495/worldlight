@@ -9,6 +9,7 @@ jobs:
     timeout-minutes: 15
     env:
       LIBGL_ALWAYS_SOFTWARE: 'true'
+      WORLDLIGHT_CENTRAL_MIRROR: 'true'
       GALLIUM_DRIVER: llvmpipe
       ALSOFT_DRIVERS: 'null'
     steps:

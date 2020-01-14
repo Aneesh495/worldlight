@@ -108,13 +108,13 @@ def run(profile, output, pilot, width, height, dev=False, assets=None, soak=0):
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"Pinned client exceeded the {570 + soak} second build and capture deadline")
                 pid_file = output / "pid.txt"
-                if pid_file.is_file():
+                if pid_file.is_file() and not (output / "run.json").exists():
                     pid = pid_file.read_text().strip()
                     if not pid.isdecimal():
                         raise ValueError("Invalid child process identifier")
                     result = subprocess.run(["ps", "-o", "rss=", "-p", pid], text=True,
                                             capture_output=True, timeout=3)
-                    if result.returncode == 0 and result.stdout.strip().isdecimal():
+                    if result.returncode == 0 and result.stdout.strip().isdecimal() and int(result.stdout) > 0:
                         phase = "churn" if (output / "churn.csv").is_file() else "route"
                         rss.write(f"{time.monotonic_ns() - run_started},{int(result.stdout.strip()) * 1024},{phase}\n")
                         rss.flush()

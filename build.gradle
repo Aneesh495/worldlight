@@ -6,6 +6,13 @@ group = 'dev.worldlight'
 version = mod_version
 
 repositories {
+    if (providers.environmentVariable('WORLDLIGHT_CENTRAL_MIRROR').getOrElse('false') == 'true') {
+        withType(MavenArtifactRepository).configureEach { repository ->
+            if (repository.url?.host == 'repo.maven.apache.org') {
+                repository.url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+            }
+        }
+    }
     maven {
         url = 'https://api.modrinth.com/maven'
         content { includeGroup 'maven.modrinth' }
