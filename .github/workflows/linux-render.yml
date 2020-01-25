@@ -1,19 +1,35 @@
 name: Linux software render smoke
 on:
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Existing source tag, or leave blank to test the workflow ref
+        required: false
+        type: string
+      soak_seconds:
+        description: Run the full verified durability campaign
+        required: true
+        type: choice
+        default: '0'
+        options:
+          - '0'
+          - '7200'
 permissions:
   contents: read
 jobs:
   render:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ inputs.soak_seconds == '7200' && 135 || 15 }}
     env:
       LIBGL_ALWAYS_SOFTWARE: 'true'
       WORLDLIGHT_CENTRAL_MIRROR: 'true'
       GALLIUM_DRIVER: llvmpipe
+      SOAK_SECONDS: ${{ inputs.soak_seconds }}
       ALSOFT_DRIVERS: 'null'
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -30,12 +46,15 @@ jobs:
           mkdir -p build/linux-live
           xvfb-run -a -s '-screen 0 1280x720x24' bash -c '
             glxinfo -B > build/linux-live/mesa.txt
-            python3 tools/capture.py core build/linux-live/core --width 480 --height 270 --assets build/dist
+            python3 tools/capture.py core build/linux-live/core --width 480 --height 270 --assets build/dist --soak-seconds "$SOAK_SECONDS"
           '
       - name: Independently verify the live route
         run: |
           python3 tools/evidence.py profile build/linux-live/core --jar build/dist/worldlight-client.jar > build/linux-live/linux-report.json
           python3 -c 'import json; r=json.load(open("build/linux-live/linux-report.json")); assert r["os"].startswith("Linux ") and "llvmpipe" in r["gl_renderer"]; assert len(r["capture"]["stations"]) == 12; assert r["capture"]["cave_light"]["status"] == "passed"'
+          if [ "$SOAK_SECONDS" = 7200 ]; then
+            python3 -c 'import json; d=json.load(open("build/linux-live/linux-report.json"))["capture"]["churn"]; print(d); assert d["planned_seconds"] == 7200 and d["status"] == "passed"'
+          fi
       - uses: actions/upload-artifact@v6
         if: always()
         with:
