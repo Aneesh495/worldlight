@@ -2,6 +2,8 @@
 
 Worldlight adds directional and stained-glass shadows, an atmospheric sky, wet surfaces, water refraction and reflections, and warmer cave lighting to Minecraft Java Edition. An optional resource pack adds raised bevels to three masonry blocks. The optional Fabric client adds a singleplayer showcase with a 12-station tour and a repeatable frame capture.
 
+The current [GitHub prerelease](https://github.com/Aneesh495/worldlight/releases/tag/v0.1.0-preview.6) includes source-bound screenshots and an independently verified 12-scene Ubuntu software-rendering run. Frame-time qualification on Apple M2 remains open.
+
 ## Install
 
 1. Create a Minecraft Java **1.21.1** Fabric installation with **Java 21**, Fabric Loader **0.16.14**, Iris **1.8.8**, and Sodium **0.6.13**. Add Fabric API **0.116.19+1.21.1** if you want the client mod.

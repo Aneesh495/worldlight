@@ -14,5 +14,5 @@ Record raw artifacts, source commit, route and fixture digests in each campaign.
 | Full offscreen indirect transport | Visible surface estimate in `lib/indirect.glsl` | Unimplemented. |
 | Package/replay | `tools/release_check.py`, hosted release workflow, `--assets` | Release approval follows exact asset verification. |
 | Negative controls | `tools/evidence.py negative` | Uses a valid real campaign. Requires matched baseline and Core runs. |
-| Windows, Linux, related mods | Product runtime scope excludes claims beyond observed platforms | The Linux Mesa software test is separate from the Apple timing campaign. Windows and Linux GPU driver parity remain open. |
+| Windows, Linux, related mods | [Linux software smoke](https://github.com/Aneesh495/worldlight/actions/runs/49232036490) | Ubuntu Mesa llvmpipe rendered all 12 scenes with preview 6 at 480×270. Windows and Linux hardware GPU driver parity remain open. |
 | Repository scale minimums | Meaningful source milestones | Brief's original production line and commit minimums remain unmet. |

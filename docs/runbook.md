@@ -37,3 +37,11 @@ The manually dispatched **Linux software render smoke** workflow starts the pinn
 The production launcher uses the supplied release JAR as its only Worldlight mod when invoked with `--assets`. The running Fabric loader identifies and hashes the JAR it loaded. `python3 tools/evidence.py verify /path/to/campaign --jar /path/to/worldlight-client.jar` binds that observation to the supplied release artifact.
 
 For a two-hour run the verifier requires at least 228 observed transitions with no gap over 65 seconds. It compares the p90 RSS during minutes 5 through 15 with the p90 of the last ten minutes and allows up to 256 MiB of growth. It checks that the RSS sampling spans the run with adequate coverage. Short runs remain diagnostics.
+
+To run the exact preview on a standard Ubuntu runner and require a full durability result, dispatch the same workflow with a release tag.
+
+```sh
+gh workflow run linux-render.yml --ref main -f source_ref=v0.1.0-preview.6 -f soak_seconds=7200
+```
+
+The workflow checks out the supplied source tag, builds the JAR and verifies its digest in the running client. It retains the capture and report as a workflow artifact. The Linux job uses the Google-hosted Maven Central mirror to avoid runner rate limiting. [Google Cloud Maven Central mirror](https://docs.cloud.google.com/docs/buildpacks/java#google-cloud-hosted-maven-central-mirror)
