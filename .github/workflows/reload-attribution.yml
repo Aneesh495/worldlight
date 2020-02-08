@@ -1,0 +1,148 @@
+name: Attribute reload memory
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/reload-attribution.yml
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    name: RSS ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [combined, edit-only, single-reapply]
+    env:
+      VARIANT: ${{ matrix.variant }}
+      LIBGL_ALWAYS_SOFTWARE: 'true'
+      WORLDLIGHT_CENTRAL_MIRROR: 'true'
+      GALLIUM_DRIVER: llvmpipe
+      ALSOFT_DRIVERS: 'null'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: v0.1.0-preview.6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri mesa-utils libflite1
+      - name: Apply the isolated diagnostic change
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 156d044aca3402cd5da55e8187d9a3850c23bf7a
+          mkdir -p build/attribution
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          changes = {
+              "edit-only": ("reloaded = completed % 2 == 1;", "reloaded = false;"),
+              "single-reapply": ("            apply.invoke(config, false);\n", ""),
+          }
+          variant = os.environ["VARIANT"]
+          if variant in changes:
+              path = Path("src/main/java/dev/worldlight/Churn.java")
+              source = path.read_text()
+              before, after = changes[variant]
+              assert source.count(before) == 1
+              path.write_text(source.replace(before, after, 1))
+          PY
+          git diff -- src/main/java/dev/worldlight/Churn.java > build/attribution/source.patch
+          make build
+          sha256sum build/dist/worldlight-client.jar build/dist/Worldlight-Shader.zip build/attribution/source.patch > build/attribution/INPUT-SHA256SUMS
+      - name: Observe twelve minutes of live churn
+        shell: bash
+        run: |
+          set -euo pipefail
+          JAVA_TOOL_OPTIONS=-XX:NativeMemoryTracking=summary xvfb-run -a -s '-screen 0 1280x720x24' \
+            python3 tools/capture.py core build/attribution/core --width 480 --height 270 \
+            --assets build/dist --pilot --soak-seconds 720 &
+          capture=$!
+          while kill -0 "$capture" 2>/dev/null; do
+            if [ -s build/attribution/core/pid.txt ] && [ -s build/attribution/core/churn.csv ]; then
+              pid="$(cat build/attribution/core/pid.txt)"
+              stamp="$(date +%s)"
+              if [ -r "/proc/$pid/smaps_rollup" ]; then
+                cp "/proc/$pid/smaps_rollup" "build/attribution/smaps-$stamp.txt" || true
+                timeout 10s jcmd "$pid" VM.native_memory summary \
+                  > "build/attribution/nmt-$stamp.txt" 2>&1 || true
+              fi
+            fi
+            sleep 45
+          done
+          wait "$capture"
+      - name: Report observed growth and reject incomplete diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' | tee build/attribution/diagnostic.json >> "$GITHUB_STEP_SUMMARY"
+          import csv
+          import hashlib
+          import json
+          import math
+          import os
+          from pathlib import Path
+          root = Path("build/attribution")
+          core = root / "core"
+          run = json.loads((core / "run.json").read_text())
+          patch = (root / "source.patch").read_bytes()
+          events = (core / "client-events.log").read_text()
+          variant = os.environ["VARIANT"]
+          version = "156d044aca3402cd5da55e8187d9a3850c23bf7a"
+          assert bool(patch) == (variant != "combined")
+          jar = Path("build/dist/worldlight-client.jar").read_bytes()
+          assert run["worldlight_jar_sha256"] == hashlib.sha256(jar).hexdigest()
+          assert run["source"] == version and run["soak_seconds"] == 720 and len(run["stages"]) == 12
+          assert "llvmpipe" in run["gl_renderer"]
+          with (core / "churn.csv").open() as file:
+              churn = list(csv.DictReader(file))
+          assert 23 <= len(churn) <= 25
+          assert all(int(r["cycle"]) == i and int(r["frames"]) >= 2 for i, r in enumerate(churn, 1))
+          assert all(r["block"] == ("minecraft:chiseled_stone_bricks" if i % 2 else "minecraft:sea_lantern")
+                     for i, r in enumerate(churn, 1))
+          reloads = sum(r["shader_reloaded"] == "true" for r in churn)
+          assert reloads == (0 if variant == "edit-only" else len(churn) // 2)
+          assert f"WORLDLIGHT_CHURN_COMPLETE cycles={len(churn)} " in events
+          with (core / "rss.csv").open() as file:
+              rss = [(int(r["elapsed_ns"]) / 1e9, int(r["rss_bytes"]))
+                     for r in csv.DictReader(file) if r["phase"] == "churn"]
+          start, end = rss[0][0], rss[-1][0]
+          assert end - start >= 705
+          early = [b for t, b in rss if start + 120 <= t < start + 300]
+          late = [b for t, b in rss if t > end - 180]
+          assert min(len(early), len(late)) >= 150
+
+          def p90(values):
+              return sorted(values)[math.ceil(len(values) * 0.9) - 1]
+
+          result = {
+              "base_source": version,
+              "diagnostic_only": True,
+              "patch_sha256": hashlib.sha256(patch).hexdigest(),
+              "jar_sha256": run["worldlight_jar_sha256"],
+              "variant": variant,
+              "gl_renderer": run["gl_renderer"],
+              "gl_version": run["gl_version"],
+              "java": run["java"],
+              "completed_cycles": len(churn),
+              "reloads": reloads,
+              "rss_p90_early_bytes": p90(early),
+              "rss_p90_late_bytes": p90(late),
+              "rss_p90_growth_bytes": p90(late) - p90(early),
+          }
+          print(json.dumps(result, indent=2))
+          PY
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: reload-attribution-${{ matrix.variant }}
+          path: build/attribution/
+          retention-days: 14
+          if-no-files-found: warn
