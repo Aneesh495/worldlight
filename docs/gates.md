@@ -8,7 +8,7 @@ Record raw artifacts, source commit, route and fixture digests in each campaign.
 | Shader variants | `make verify-shaders`; runtime compiles through Iris and the actual driver | All tiers have run on the pinned Apple driver. See release notes for the independently checked scopes. |
 | Independent render fixtures | `tests/test_render_contract.py` | The fixed cave camera now has independent PNG luma limits for darkness and the light edit. Wider artifact challenges remain open. |
 | Matched frame intervals and memory | `make bench`, `make frame-report` | Bound one GPU and pixel size per campaign. GPU memory telemetry and other machine configurations remain open. |
-| Two-hour reload and world edit churn | Render attachment histories and normal block invalidation | A full run requires observed churn cadence and bounded RSS growth. Short reload runs remain diagnostic. |
+| Two-hour reload and world edit churn | [Published Linux durability report](https://github.com/Aneesh495/worldlight/releases/download/v0.1.0-preview.6/DURABILITY-REPORT.json) | The run completed 240 block changes and 120 reloads. RSS p90 grew by 985 MiB against the 256 MiB limit. The memory gate failed on Mesa llvmpipe. |
 | Actual bevel geometry | `tools/geometry.py`, model fixtures, optional resource pack | Model geometry checked. Detailed rebake and distance performance remain open. |
 | Reprojection | `lib/history.glsl` under High | Basic path. Cuts, live resize, reload and adversarial ghosting remain open. |
 | Full offscreen indirect transport | Visible surface estimate in `lib/indirect.glsl` | Unimplemented. |
