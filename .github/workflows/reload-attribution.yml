@@ -1,9 +1,14 @@
 name: Attribute reload memory
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - .github/workflows/reload-attribution.yml
+    inputs:
+      campaign:
+        description: Reload mechanism or minimal shader pack control
+        type: choice
+        options:
+          - reload-mechanism
+          - shader-pack
+        default: reload-mechanism
 permissions:
   contents: read
 jobs:
@@ -14,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [combined, edit-only, single-reapply]
+        variant: ${{ fromJSON(inputs.campaign == 'shader-pack' && '["single-reapply", "minimal-pack"]' || '["combined", "edit-only", "single-reapply"]') }}
     env:
       VARIANT: ${{ matrix.variant }}
       LIBGL_ALWAYS_SOFTWARE: 'true'
@@ -42,9 +47,11 @@ jobs:
           python3 - <<'PY'
           import os
           from pathlib import Path
+          reapply = ("            apply.invoke(config, false);\n", "")
           changes = {
               "edit-only": ("reloaded = completed % 2 == 1;", "reloaded = false;"),
-              "single-reapply": ("            apply.invoke(config, false);\n", ""),
+              "single-reapply": reapply,
+              "minimal-pack": reapply,
           }
           variant = os.environ["VARIANT"]
           if variant in changes:
@@ -56,6 +63,20 @@ jobs:
           PY
           git diff -- src/main/java/dev/worldlight/Churn.java > build/attribution/source.patch
           make build
+          if [[ "$VARIANT" == "minimal-pack" ]]; then
+            python3 - <<'PY'
+          from pathlib import Path
+          from shutil import copyfile
+          from zipfile import ZipFile
+          shaders = Path("shaderpack/shaders")
+          fixture = Path("build/attribution/minimal-shader-pack.zip")
+          with ZipFile(fixture, "x") as pack:
+              pack.write(shaders / "vanilla/final.vsh", "shaders/final.vsh")
+              pack.write(shaders / "vanilla/final.fsh", "shaders/final.fsh")
+              pack.write(shaders / "lib/fullscreen.vsh", "shaders/lib/fullscreen.vsh")
+          copyfile(fixture, "build/dist/Worldlight-Shader.zip")
+          PY
+          fi
           sha256sum build/dist/worldlight-client.jar build/dist/Worldlight-Shader.zip build/attribution/source.patch > build/attribution/INPUT-SHA256SUMS
       - name: Observe twelve minutes of live churn
         shell: bash
@@ -82,7 +103,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY' | tee build/attribution/diagnostic.json >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY' | tee build/attribution/diagnostic.json "$GITHUB_STEP_SUMMARY"
           import csv
           import hashlib
           import json
@@ -98,8 +119,11 @@ jobs:
           version = "156d044aca3402cd5da55e8187d9a3850c23bf7a"
           assert bool(patch) == (variant != "combined")
           jar = Path("build/dist/worldlight-client.jar").read_bytes()
+          pack = Path("build/dist/Worldlight-Shader.zip").read_bytes()
           assert run["worldlight_jar_sha256"] == hashlib.sha256(jar).hexdigest()
+          assert run["shader_pack_sha256"] == hashlib.sha256(pack).hexdigest()
           assert run["source"] == version and run["soak_seconds"] == 720 and len(run["stages"]) == 12
+          assert all((s["width"], s["height"], s["iris_active"]) == (480, 270, True) for s in run["stages"])
           assert "llvmpipe" in run["gl_renderer"]
           with (core / "churn.csv").open() as file:
               churn = list(csv.DictReader(file))
@@ -110,6 +134,10 @@ jobs:
           reloads = sum(r["shader_reloaded"] == "true" for r in churn)
           assert reloads == (0 if variant == "edit-only" else len(churn) // 2)
           assert f"WORLDLIGHT_CHURN_COMPLETE cycles={len(churn)} " in events
+          log = (root / "core.client.log").read_text()
+          live = log.split("WORLDLIGHT_CHURN_CYCLE 1,", 1)[1].split("WORLDLIGHT_CHURN_COMPLETE", 1)[0]
+          assert live.count("Using shaderpack: Worldlight.zip") == reloads
+          assert live.count("Shaders are disabled") == (reloads if variant == "combined" else 0)
           with (core / "rss.csv").open() as file:
               rss = [(int(r["elapsed_ns"]) / 1e9, int(r["rss_bytes"]))
                      for r in csv.DictReader(file) if r["phase"] == "churn"]
@@ -127,6 +155,8 @@ jobs:
               "diagnostic_only": True,
               "patch_sha256": hashlib.sha256(patch).hexdigest(),
               "jar_sha256": run["worldlight_jar_sha256"],
+              "shader_pack_sha256": run["shader_pack_sha256"],
+              "framebuffer": [480, 270],
               "variant": variant,
               "gl_renderer": run["gl_renderer"],
               "gl_version": run["gl_version"],
