@@ -45,3 +45,12 @@ gh workflow run linux-render.yml --ref main -f source_ref=v0.1.0-preview.6 -f so
 ```
 
 The workflow checks out the supplied source tag, builds the JAR and verifies its digest in the running client. It retains the capture and report as a workflow artifact. The Linux job uses the Google-hosted Maven Central mirror to avoid runner rate limiting. [Google Cloud Maven Central mirror](https://docs.cloud.google.com/docs/buildpacks/java#google-cloud-hosted-maven-central-mirror)
+
+For reload memory diagnostics on the pinned preview 6 client, select a campaign in **Attribute reload memory**.
+
+```sh
+gh workflow run reload-attribution.yml --ref main -f campaign=reload-mechanism
+gh workflow run reload-attribution.yml --ref main -f campaign=shader-pack
+```
+
+The first campaign compares edit-only, unload/reapply and single-reapply runs. The second compares stock Worldlight Core with a final-pass-only shader pack using the same single-reapply mod build. Both use twelve minutes of live churn at 480×270 on Mesa llvmpipe. Their artifacts preserve the process RSS samples, HotSpot native memory snapshots, Linux memory-map summaries, and logs confirming the active shader pack reloads. HotSpot's snapshots cover JVM-managed memory. [Java 21 Native Memory Tracking](https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html)
