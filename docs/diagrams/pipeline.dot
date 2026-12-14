@@ -1,0 +1,11 @@
+digraph Worldlight {
+  graph [rankdir=LR, bgcolor="#fbfaf8", pad=0.25, label="Render order", labelloc=t, fontname="Helvetica"];
+  node [shape=box, style="rounded,filled", color="#354c62", fillcolor="#ebf3f7", fontname="Helvetica"];
+  edge [color="#577792", arrowsize=0.7];
+  n0 [label="Minecraft render layers"];
+  n1 [label="G-buffer"];
+  n2 [label="Deferred linear light"];
+  n3 [label="Water, glass and weather"];
+  n4 [label="Tone map and display"];
+  n0 -> n1 -> n2 -> n3 -> n4;
+}

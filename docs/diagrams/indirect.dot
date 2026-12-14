@@ -1,0 +1,10 @@
+digraph Worldlight {
+  graph [rankdir=LR, bgcolor="#fbfaf8", pad=0.25, label="Visible indirect light", labelloc=t, fontname="Helvetica"];
+  node [shape=box, style="rounded,filled", color="#354c62", fillcolor="#ebf3f7", fontname="Helvetica"];
+  edge [color="#577792", arrowsize=0.7];
+  n0 [label="Receiver normal and light"];
+  n1 [label="Six depth taps"];
+  n2 [label="Angle and lightmap guards"];
+  n3 [label="Bound radiance and contact"];
+  n0 -> n1 -> n2 -> n3;
+}

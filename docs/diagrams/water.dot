@@ -1,0 +1,11 @@
+digraph Worldlight {
+  graph [rankdir=LR, bgcolor="#fbfaf8", pad=0.25, label="Water composition", labelloc=t, fontname="Helvetica"];
+  node [shape=box, style="rounded,filled", color="#354c62", fillcolor="#ebf3f7", fontname="Helvetica"];
+  edge [color="#577792", arrowsize=0.7];
+  n0 [label="Opaque copy and depth"];
+  n1 [label="Depth-validated refraction"];
+  n2 [label="Absorption and Fresnel"];
+  n3 [label="Screen reflection or sky"];
+  n4 [label="Forward water radiance"];
+  n0 -> n1 -> n2 -> n3 -> n4;
+}

@@ -1,0 +1,11 @@
+digraph Worldlight {
+  graph [rankdir=LR, bgcolor="#fbfaf8", pad=0.25, label="Evidence flow", labelloc=t, fontname="Helvetica"];
+  node [shape=box, style="rounded,filled", color="#354c62", fillcolor="#ebf3f7", fontname="Helvetica"];
+  edge [color="#577792", arrowsize=0.7];
+  n0 [label="Isolated baseline and Core"];
+  n1 [label="PNGs, frame intervals and RSS"];
+  n2 [label="Hash index"];
+  n3 [label="Independent checks and negative controls"];
+  n4 [label="GitHub release draft"];
+  n0 -> n1 -> n2 -> n3 -> n4;
+}
