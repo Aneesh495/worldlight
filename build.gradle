@@ -26,7 +26,11 @@ dependencies {
 loom {
     runs {
         client {
-            property 'worldlight.dev', 'true'
+            runDir(providers.gradleProperty('instanceDir').getOrElse('run'))
+            ['directory', 'profile', 'source', 'pack'].each { key ->
+                def value = providers.environmentVariable("WORLDLIGHT_CAPTURE_${key.toUpperCase(Locale.ROOT)}")
+                if (value.isPresent()) property "worldlight.capture.${key}", value.get()
+            }
             vmArg '-Xmx2048m'
         }
     }
