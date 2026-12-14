@@ -37,6 +37,7 @@ final class Capture {
     private final String source;
     private final String packDigest;
     private final String reliefDigest;
+    private final int soakSeconds;
     private final String startedAt = Instant.now().toString();
     private final long started = System.nanoTime();
     private final long[] frames = new long[MAX_FRAMES];
@@ -51,13 +52,15 @@ final class Capture {
     private long sampleStart;
     private long previousFrame;
     private CompletableFuture<Void> transition;
+    private Churn churn;
 
-    private Capture(Path output, String profile, String source, String packDigest, String reliefDigest) {
+    private Capture(Path output, String profile, String source, String packDigest, String reliefDigest, int soakSeconds) {
         this.output = output;
         this.profile = profile;
         this.source = source;
         this.packDigest = packDigest;
         this.reliefDigest = reliefDigest;
+        this.soakSeconds = soakSeconds;
     }
 
     static Capture requested() {
@@ -71,14 +74,22 @@ final class Capture {
                 !source.matches("[0-9a-f]{40}") || !packDigest.matches("[0-9a-f]{64}") || !reliefDigest.matches("[0-9a-f]{64}")) {
             throw new IllegalArgumentException("Capture requires a valid profile, source SHA and shader archive hash");
         }
-        return new Capture(Path.of(directory).toAbsolutePath(), profile, source, packDigest, reliefDigest);
+        int soak = Integer.parseInt(System.getProperty("worldlight.capture.soak", "0"));
+        if (soak != 0 && (soak < 20 || soak > 7200 || profile.equals("baseline"))) {
+            throw new IllegalArgumentException("Soak requires 20 to 7200 seconds with a shader profile");
+        }
+        return new Capture(Path.of(directory).toAbsolutePath(), profile, source, packDigest, reliefDigest, soak);
     }
 
     void tick(MinecraftClient client, CompletableFuture<Boolean> fixture) {
         if (finished) return;
         try {
-            if (System.nanoTime() - started > 360 * SECOND) throw new IllegalStateException("Capture deadline exceeded");
             if (opened && GLFW.glfwGetKey(client.getWindow().getHandle(), GLFW.GLFW_KEY_ESCAPE) == GLFW.GLFW_PRESS) throw new IllegalStateException("Capture cancelled");
+            if (churn != null) {
+                if (churn.tick(client)) complete(client);
+                return;
+            }
+            if (System.nanoTime() - started > 360 * SECOND) throw new IllegalStateException("Capture deadline exceeded");
             if (!opened && client.currentScreen instanceof TitleScreen) {
                 opened = true;
                 Files.createDirectory(output);
@@ -122,7 +133,9 @@ final class Capture {
     }
 
     void frame(MinecraftClient client) {
-        if (!sampling || finished || client.world == null || client.currentScreen != null) return;
+        if (finished || client.world == null || client.currentScreen != null) return;
+        if (churn != null) churn.frame();
+        if (!sampling) return;
         long now = System.nanoTime();
         long interval = now - previousFrame;
         previousFrame = now;
@@ -149,7 +162,7 @@ final class Capture {
                client.world.getTimeOfDay() == station.time() && weatherReady;
     }
 
-    private static boolean irisActive() {
+    static boolean irisActive() {
         if (!FabricLoader.getInstance().isModLoaded("iris")) return false;
         try {
             Class<?> api = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
@@ -210,7 +223,10 @@ final class Capture {
         stationIndex++;
         count = 0;
         transition = null;
-        if (stationIndex == Worldlight.ROUTE.stations().size()) complete(client);
+        if (stationIndex == Worldlight.ROUTE.stations().size()) {
+            if (soakSeconds == 0) complete(client);
+            else churn = new Churn(output, soakSeconds);
+        }
     }
 
     private static long percentile(long[] sorted, double q) {
@@ -225,6 +241,7 @@ final class Capture {
         run.put("shader_pack_sha256", packDigest);
         run.put("relief_pack_sha256", reliefDigest);
         run.put("profile", profile);
+        run.put("soak_seconds", soakSeconds);
         run.put("seed", DemoWorld.SEED);
         run.put("fixture_sha256", DemoWorld.FIXTURE);
         run.put("route_sha256", Worldlight.ROUTE.digest());

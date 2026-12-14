@@ -31,7 +31,7 @@ loom {
     runs {
         client {
             runDir(providers.gradleProperty('instanceDir').getOrElse('run'))
-            ['directory', 'profile', 'source', 'pack', 'relief'].each { key ->
+            ['directory', 'profile', 'source', 'pack', 'relief', 'soak'].each { key ->
                 def value = providers.environmentVariable("WORLDLIGHT_CAPTURE_${key.toUpperCase(Locale.ROOT)}")
                 if (value.isPresent()) property "worldlight.capture.${key}", value.get()
             }
@@ -74,7 +74,7 @@ if (providers.gradleProperty('productionCapture').isPresent()) {
         runDir.set(layout.projectDirectory.dir(providers.gradleProperty('instanceDir').get()))
         useXVFB.set(false)
         jvmArgs.add('-Xmx2048m')
-        ['directory', 'profile', 'source', 'pack', 'relief'].each { key ->
+        ['directory', 'profile', 'source', 'pack', 'relief', 'soak'].each { key ->
             jvmArgs.add("-Dworldlight.capture.${key}=" +
                 providers.environmentVariable("WORLDLIGHT_CAPTURE_${key.toUpperCase(Locale.ROOT)}").get())
         }
