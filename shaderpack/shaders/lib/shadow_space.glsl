@@ -10,7 +10,7 @@ const float shadowIntervalSize = 1.0;
 const bool shadowtex0Nearest = true;
 const bool shadowtex1Nearest = true;
 const bool shadowcolor0Nearest = true;
-const vec4 shadowcolor0ClearColor = vec4(1.0);
+const vec4 shadowcolor0ClearColor = vec4(1.0, 1.0, 1.0, 1.0);
 
 vec2 lightGridOffset(vec3 camera) {
     vec4 anchor = shadowProjection * shadowModelView * vec4(-mod(camera, 256.0), 1.0);
