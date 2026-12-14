@@ -46,9 +46,11 @@ def route():
         return list(csv.DictReader(stream))
 
 
-def paths_for(profile):
+def paths_for(root, profile):
     ordinary = ["client-events.log", "rss.csv", "run.json"]
     captures = [row["station"] + "." + extension for row in route() for extension in ("csv", "png")]
+    if (root / profile / "churn.csv").exists():
+        ordinary.append("churn.csv")
     return [f"{profile}/{name}" for name in ordinary + captures]
 
 
@@ -57,7 +59,7 @@ def manifests(root):
     total = 0
     for profile in PROFILES:
         need(not (root / profile / "PILOT").exists(), f"{profile}: diagnostic pilot")
-        for relative in paths_for(profile):
+        for relative in paths_for(root, profile):
             path = root / relative
             need(path.is_file() and not path.is_symlink() and not path.parent.is_symlink(),
                  f"missing or unsafe file {relative}")
@@ -126,6 +128,31 @@ def csv_rows(path, header):
 def nearest_rank(values, percent):
     return sorted(values)[math.ceil(len(values) * percent / 100) - 1]
 
+
+def check_churn(context, planned_seconds, events):
+    plan = context / "churn.csv"
+    if planned_seconds == 0:
+        need(not plan.exists(), "unexpected churn series")
+        return None
+    need(20 <= planned_seconds <= 7200 and plan.is_file(), "missing churn series")
+    rows = csv_rows(plan, ["cycle", "elapsed_ns", "block", "shader_reloaded", "frames", "heap_used_bytes"])
+    need(2 <= len(rows) <= 260, "churn cycle count")
+    completion = re.search(r"WORLDLIGHT_CHURN_COMPLETE cycles=([0-9]+) elapsed_ns=([0-9]+)", events)
+    need(bool(completion), "missing churn completion event")
+    completed, elapsed = (int(v) for v in completion.groups())
+    need(completed == len(rows) and planned_seconds * 10**9 <= elapsed <= (planned_seconds + 60) * 10**9,
+         "unmet churn duration")
+    prior = 0
+    for index, row in enumerate(rows, 1):
+        cycle, timestamp, block, reloaded, frames, heap = row
+        need(int(cycle) == index and prior <= int(timestamp) <= elapsed, "churn clock replay")
+        prior = int(timestamp)
+        expected = "minecraft:chiseled_stone_bricks" if index % 2 else "minecraft:sea_lantern"
+        need(block == expected and reloaded == str(index % 2 == 0).lower() and int(frames) >= 2 and int(heap) > 0,
+             "churn edit or reload replay")
+        need("WORLDLIGHT_CHURN_CYCLE " + ",".join(row) in events, "churn cycle event")
+    return {"planned_seconds": planned_seconds, "elapsed_ns": elapsed, "cycles": completed,
+            "shader_reloads": completed // 2, "long_campaign": planned_seconds == 7200}
 
 def check_run(root, profile, source, shader, relief, experiment, pngs):
     context = root / profile
@@ -208,6 +235,7 @@ def check_run(root, profile, source, shader, relief, experiment, pngs):
         "peak_sampled_java_heap_bytes": max(s["heap_used_bytes"] for s in run["stages"]),
         "rss_samples": len(memory),
         "gpu_memory_bytes": None,
+        "churn": check_churn(context, run.get("soak_seconds", 0), events),
         "stations": stage_outcomes,
     }
 
