@@ -34,6 +34,7 @@ Indirect evaluateIndirect(sampler2D depth, sampler2D albedo, sampler2D normalLig
         if (distance < 0.065 || distance > 2.4) continue;
         vec3 toward = delta / distance;
         float cosReceiver = sat(dot(n, toward) - 0.095);
+        if (cosReceiver <= 0.0) continue;
         float reach = (1.0 - smoothstep(0.45, 2.4, distance));
 #ifdef WL_CONTACT
         obscurance += cosReceiver * reach / (1.0 + 1.75 * distance2);
@@ -42,11 +43,13 @@ Indirect evaluateIndirect(sampler2D depth, sampler2D albedo, sampler2D normalLig
         vec4 emitter = texture(albedo, sampleUv);
         if (emitter.a <= 0.002) continue;
         vec4 donor = texture(normalLight, sampleUv);
-        float cosEmitter = sat(dot(toViewDirection(decodeNormal(donor.xy)), -toward));
+        vec3 donorNormal = decodeNormal(donor.xy);
+        float cosEmitter = sat(dot(toViewDirection(donorNormal), -toward));
+        if (cosEmitter <= 0.0) continue;
         float skyAgreement = 1.0 - smoothstep(0.08, 0.30, donor.w - receiverLight.y);
         float blockAgreement = 1.0 - smoothstep(0.10, 0.43, donor.z - receiverLight.x);
         float weight = 0.13 * cosReceiver * cosEmitter * reach / (1.0 + 2.0 * distance2);
-        vec3 source = skyDiffuse(min(donor.w, receiverLight.y + 0.12), decodeNormal(donor.xy), sun) * skyAgreement +
+        vec3 source = skyDiffuse(min(donor.w, receiverLight.y + 0.12), donorNormal, sun) * skyAgreement +
                       blockDiffuse(min(donor.z, receiverLight.x + 0.25)) * blockAgreement;
         result.bounce += emitter.rgb * min(source, vec3(0.85)) * weight;
 #endif
