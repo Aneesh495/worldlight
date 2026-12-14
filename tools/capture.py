@@ -100,7 +100,7 @@ def run(profile, output, pilot, width, height, dev=False, assets=None, soak=0):
     deadline = time.monotonic() + 570 + soak
     run_started = time.monotonic_ns()
     with log_path.open("x") as log, rss_path.open("x") as rss:
-        rss.write("elapsed_ns,rss_bytes\n")
+        rss.write("elapsed_ns,rss_bytes,phase\n")
         process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log,
                                    stderr=subprocess.STDOUT, start_new_session=True)
         try:
@@ -115,7 +115,8 @@ def run(profile, output, pilot, width, height, dev=False, assets=None, soak=0):
                     result = subprocess.run(["ps", "-o", "rss=", "-p", pid], text=True,
                                             capture_output=True, timeout=3)
                     if result.returncode == 0 and result.stdout.strip().isdecimal():
-                        rss.write(f"{time.monotonic_ns() - run_started},{int(result.stdout.strip()) * 1024}\n")
+                        phase = "churn" if (output / "churn.csv").is_file() else "route"
+                        rss.write(f"{time.monotonic_ns() - run_started},{int(result.stdout.strip()) * 1024},{phase}\n")
                         rss.flush()
                 time.sleep(1.0)
         finally:

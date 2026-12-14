@@ -79,7 +79,7 @@ def seal(root):
     path.replace(root / "manifest.json")
 
 
-def inspect_png(path):
+def inspect_png(path, region=None):
     data = path.read_bytes()
     need(data.startswith(PNGSIG), f"{path.name}: PNG signature")
     offset = len(PNGSIG)
@@ -113,7 +113,50 @@ def inspect_png(path):
     need(decoder.eof and not decoder.unused_data and len(raw) == stride * height and
          all(f <= 4 for f in raw[::stride]), f"{path.name}: bad PNG scanlines")
     need(len(set(raw[1:])) >= 32, f"{path.name}: degenerate capture")
-    return (width, height), hashlib.sha256(raw).hexdigest()
+    luma = mean_patch_luma(raw, width, height, channels, region) if region is not None else None
+    return (width, height), hashlib.sha256(raw).hexdigest(), luma
+
+
+def paeth(left, above, corner):
+    estimate = left + above - corner
+    left_error, above_error, corner_error = abs(estimate - left), abs(estimate - above), abs(estimate - corner)
+    if left_error <= above_error and left_error <= corner_error:
+        return left
+    return above if above_error <= corner_error else corner
+
+
+def mean_patch_luma(raw, width, height, channels, region):
+    left, top, right, bottom = [int(scale * coordinate)
+                                for scale, coordinate in zip((width, height, width, height), region, strict=True)]
+    need(0 <= left < right <= width and 0 <= top < bottom <= height, "PNG patch bounds")
+    stride = width * channels + 1
+    prefix = right * channels
+    previous = bytearray(prefix)
+    weighted_sum = 0
+    for y in range(bottom):
+        offset = y * stride
+        row = bytearray(raw[offset + 1:offset + 1 + prefix])
+        filter_type = raw[offset]
+        if filter_type == 1:
+            for i in range(channels, prefix):
+                row[i] = (row[i] + row[i - channels]) & 255
+        elif filter_type == 2:
+            for i, above in enumerate(previous):
+                row[i] = (row[i] + above) & 255
+        elif filter_type in (3, 4):
+            for i, above in enumerate(previous):
+                a = row[i - channels] if i >= channels else 0
+                if filter_type == 3:
+                    predictor = (a + above) // 2
+                else:
+                    corner = previous[i - channels] if i >= channels else 0
+                    predictor = paeth(a, above, corner)
+                row[i] = (row[i] + predictor) & 255
+        if y >= top:
+            for i in range(left * channels, prefix, channels):
+                weighted_sum += 2126 * row[i] + 7152 * row[i + 1] + 722 * row[i + 2]
+        previous = row
+    return weighted_sum / (10_000 * (right - left) * (bottom - top))
 
 
 def csv_rows(path, header):
@@ -129,7 +172,7 @@ def nearest_rank(values, percent):
     return sorted(values)[math.ceil(len(values) * percent / 100) - 1]
 
 
-def check_churn(context, planned_seconds, events):
+def check_churn(context, planned_seconds, events, gate, rss):
     plan = context / "churn.csv"
     if planned_seconds == 0:
         need(not plan.exists(), "unexpected churn series")
@@ -143,23 +186,53 @@ def check_churn(context, planned_seconds, events):
     need(completed == len(rows) and planned_seconds * 10**9 <= elapsed <= (planned_seconds + 60) * 10**9,
          "unmet churn duration")
     prior = 0
+    longest_gap = 0
     for index, row in enumerate(rows, 1):
         cycle, timestamp, block, reloaded, frames, heap = row
         need(int(cycle) == index and prior <= int(timestamp) <= elapsed, "churn clock replay")
+        longest_gap = max(longest_gap, int(timestamp) - prior)
         prior = int(timestamp)
         expected = "minecraft:chiseled_stone_bricks" if index % 2 else "minecraft:sea_lantern"
         need(block == expected and reloaded == str(index % 2 == 0).lower() and int(frames) >= 2 and int(heap) > 0,
              "churn edit or reload replay")
         need("WORLDLIGHT_CHURN_CYCLE " + ",".join(row) in events, "churn cycle event")
-    return {"planned_seconds": planned_seconds, "elapsed_ns": elapsed, "cycles": completed,
-            "shader_reloads": completed // 2, "long_campaign": planned_seconds == 7200}
+    longest_gap = max(longest_gap, elapsed - prior)
+    result = {"planned_seconds": planned_seconds, "elapsed_ns": elapsed, "cycles": completed,
+              "shader_reloads": completed // 2, "max_cycle_gap_ns": longest_gap, "status": "diagnostic"}
+    if planned_seconds != gate["seconds"]:
+        return result
+    churn_rss = [(int(t), int(b)) for t, b, phase in rss if phase == "churn"]
+    need(len(churn_rss) >= 2, "missing durability RSS")
+    t0, t1 = churn_rss[0][0], churn_rss[-1][0]
+    second = 10**9
+    warm = gate["warmup_seconds"] * second
+    window = gate["window_seconds"] * second
+    first = [b for t, b in churn_rss if t0 + warm <= t < t0 + warm + window]
+    final = [b for t, b in churn_rss if t > t1 - window]
+    max_sample_gap = max(b[0] - a[0] for a, b in zip(churn_rss, churn_rss[1:]))
+    adequate = (min(len(first), len(final)) >= gate["minimum_samples_in_window"]
+                and t1 - t0 >= elapsed - 15 * second and max_sample_gap <= 15 * second)
+    if not adequate:
+        return result | {"status": "unverified", "reason": "RSS cadence or coverage"}
+    first_p90, final_p90 = nearest_rank(first, 90), nearest_rank(final, 90)
+    growth = final_p90 - first_p90
+    passed = (completed >= gate["minimum_cycles"]
+              and longest_gap <= gate["maximum_cycle_gap_seconds"] * second
+              and growth <= gate["max_rss_p90_growth_bytes"])
+    return result | {"status": "passed" if passed else "failed", "rss_p90_growth_bytes": growth,
+                     "startup_window_rss_p90_bytes": first_p90, "final_window_rss_p90_bytes": final_p90,
+                     "rss_samples": len(churn_rss)}
 
-def check_run(root, profile, source, shader, relief, experiment, pngs):
+
+def check_run(root, profile, source, shader, relief, experiment, pngs, jar=None):
     context = root / profile
     run = json.loads((context / "run.json").read_text())
     need(run["schema"] == 1 and run["profile"] == profile, f"{profile}: run identity")
     need(run["source"] == source, f"{profile}: source identity")
     need(run["shader_pack_sha256"] == shader and run["relief_pack_sha256"] == relief, f"{profile}: package identity")
+    jar_digest = run.get("worldlight_jar_sha256", "")
+    need(re.fullmatch(r"[0-9a-f]{64}", jar_digest) and (jar is None or jar_digest == jar),
+         f"{profile}: loaded Worldlight JAR digest")
     need(run["seed"] == experiment["seed"], f"{profile}: world seed")
     need(run["route_sha256"] == sha(DEMO / "route.csv"), f"{profile}: route identity")
     need(run["fixture_sha256"] == sha(DEMO / "world.mcfunction"), f"{profile}: fixture identity")
@@ -171,9 +244,10 @@ def check_run(root, profile, source, shader, relief, experiment, pngs):
          f"{profile}: graphics environment")
     events = (context / "client-events.log").read_text()
     need(f"OpenGL Renderer: {run['gl_renderer']}" in events, f"{profile}: graphics event")
-    if profile == "core":
-        need("Profile: CORE (+0 options changed by user)" in events and "Using shaderpack: Worldlight.zip" in events,
-             "core: shader load or profile event")
+    need(f"WORLDLIGHT_JAR sha256={jar_digest}" in events, f"{profile}: loaded JAR event")
+    if profile != "baseline":
+        need(f"Profile: {profile.upper()} (+0 options changed by user)" in events and
+             "Using shaderpack: Worldlight.zip" in events, f"{profile}: shader load or profile event")
     else:
         need("Using shaderpack:" not in events, "baseline: shader load event")
     rows = route()
@@ -185,6 +259,8 @@ def check_run(root, profile, source, shader, relief, experiment, pngs):
     gate = experiment["core_gate"]
     combined = []
     stage_outcomes = []
+    cave_metrics = {}
+    cave_gate = experiment["cave_light_gate"]
     for index, (expected, observed) in enumerate(zip(rows, run["stages"], strict=True)):
         station = expected["station"]
         label = f"{profile}/{station}"
@@ -213,7 +289,10 @@ def check_run(root, profile, source, shader, relief, experiment, pngs):
              len(samples) == observed["samples"], f"{label}: frame clock replay")
         ranks = {f"p{q}_ns": nearest_rank(samples, q) for q in (50, 95, 99)}
         need(all(observed[key] == value for key, value in ranks.items()), f"{label}: percentile replay")
-        dimensions, png = inspect_png(context / (station + ".png"))
+        region = cave_gate["region"] if profile == "core" and station in ("torch-cave", "edited-light") else None
+        dimensions, png, luma = inspect_png(context / (station + ".png"), region)
+        if luma is not None:
+            cave_metrics[station] = luma
         need(dimensions == (observed["width"], observed["height"]), f"{label}: framebuffer width and height")
         need(png not in pngs, f"{label}: screenshot reuse")
         pngs.add(png)
@@ -222,11 +301,20 @@ def check_run(root, profile, source, shader, relief, experiment, pngs):
              f"{label}: capture event")
         combined.extend(samples)
         stage_outcomes.append({"station": station, "frames": len(samples), "framebuffer": list(dimensions), **ranks})
-    rss = csv_rows(context / "rss.csv", ["elapsed_ns", "rss_bytes"])
+    rss = csv_rows(context / "rss.csv", ["elapsed_ns", "rss_bytes", "phase"])
     ticks = [int(row[0]) for row in rss]
     memory = [int(row[1]) for row in rss]
     need(len(memory) >= 10 and all(0 < byte_count <= 8_000_000_000 for byte_count in memory) and
-         ticks == sorted(set(ticks)), f"{profile}: process RSS series")
+         ticks == sorted(set(ticks)) and [row[2] for row in rss] ==
+         sorted((row[2] for row in rss), reverse=True) and all(row[2] in ("route", "churn") for row in rss),
+         f"{profile}: process RSS series")
+    cave_result = None
+    if cave_metrics:
+        before, after = cave_metrics["torch-cave"], cave_metrics["edited-light"]
+        passed = (before <= cave_gate["maximum_unedited_mean_display_luma"] and
+                  after - before >= cave_gate["minimum_edit_mean_display_luma_gain"])
+        cave_result = {"status": "passed" if passed else "failed", "reference_luma": before,
+                       "edited_luma": after, "gain": after - before, "region": cave_gate["region"]}
     return run, {
         "profile": profile,
         "frames": len(combined),
@@ -235,14 +323,14 @@ def check_run(root, profile, source, shader, relief, experiment, pngs):
         "peak_sampled_java_heap_bytes": max(s["heap_used_bytes"] for s in run["stages"]),
         "rss_samples": len(memory),
         "gpu_memory_bytes": None,
-        "churn": check_churn(context, run.get("soak_seconds", 0), events),
+        "cave_light": cave_result,
+        "worldlight_jar_sha256": jar_digest,
+        "churn": check_churn(context, run.get("soak_seconds", 0), events, experiment["churn_gate"], rss),
         "stations": stage_outcomes,
     }
 
 
-def verify(root):
-    recorded = json.loads((root / "manifest.json").read_text())
-    need(recorded == manifests(root), "evidence file integrity")
+def expected_inputs():
     experiment = json.loads((ROOT / "docs/experiment.json").read_text())
     source = git_sha()
     with tempfile.TemporaryDirectory(prefix="worldlight-verify-") as scratch:
@@ -251,11 +339,19 @@ def verify(root):
         package(shader)
         relief_pack(relief)
         shader_hash, relief_hash = sha(shader), sha(relief)
+    return source, shader_hash, relief_hash, experiment
+
+
+def verify(root, jar=None):
+    recorded = json.loads((root / "manifest.json").read_text())
+    need(recorded == manifests(root), "evidence file integrity")
+    source, shader_hash, relief_hash, experiment = expected_inputs()
     pngs = set()
-    runs, report = zip(*(check_run(root, profile, source, shader_hash, relief_hash, experiment, pngs)
+    runs, report = zip(*(check_run(root, profile, source, shader_hash, relief_hash, experiment, pngs, jar)
                          for profile in PROFILES), strict=True)
     match_on = ("minecraft", "fabricloader", "fabric-api", "iris", "sodium", "java", "os", "arch", "gl_vendor",
-                "gl_renderer", "gl_version", "view_distance", "simulation_distance", "max_fps_setting", "vsync", "fov")
+                "gl_renderer", "gl_version", "view_distance", "simulation_distance", "max_fps_setting", "vsync", "fov",
+                "worldlight_jar_sha256")
     need(all(runs[0][key] == runs[1][key] for key in match_on), "unmatched comparison configuration")
     need(all(a["framebuffer"] == b["framebuffer"] for a, b in zip(report[0]["stations"], report[1]["stations"], strict=True)),
          "unmatched comparison resolution")
@@ -277,10 +373,12 @@ def mutate_json(path, mutation):
     path.write_text(json.dumps(document))
 
 
-def negative(root):
-    verify(root)
+def negative(root, jar=None):
+    verify(root, jar)
     scenarios = [
         ("false world seed", "world seed", lambda p: mutate_json(p / "core/run.json", lambda d: d.update(seed=1))),
+        ("changed loaded JAR", "loaded " + ("Worldlight JAR digest" if jar else "JAR event"),
+         lambda p: mutate_json(p / "core/run.json", lambda d: d.update(worldlight_jar_sha256="0" * 64))),
         ("changed camera", "camera z", lambda p: mutate_json(p / "core/run.json", lambda d: d["stages"][0].update(z=0))),
         ("fabricated percentile", "percentile replay", lambda p: mutate_json(p / "core/run.json", lambda d: d["stages"][0].update(p95_ns=1))),
         ("false dry weather", "weather", lambda p: mutate_json(p / "core/run.json", lambda d: d["stages"][5].update(rain=0))),
@@ -299,7 +397,7 @@ def negative(root):
             if title not in ("file corruption", "missing input"):
                 seal(trial)
             try:
-                verify(trial)
+                verify(trial, jar)
             except InvalidEvidence as error:
                 need(expected in str(error), f"{title}: unexpected rejection {error}")
                 print(f"rejected {title} ({error})")
@@ -309,16 +407,28 @@ def negative(root):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["seal", "verify", "report", "negative"])
+    parser.add_argument("command", choices=["seal", "verify", "report", "negative", "profile"])
     parser.add_argument("bundle", type=Path)
+    parser.add_argument("--jar", type=Path)
     args = parser.parse_args()
     try:
+        jar = sha(args.jar) if args.jar else None
         if args.command == "seal":
             seal(args.bundle)
         elif args.command == "negative":
-            negative(args.bundle)
+            negative(args.bundle, jar)
+        elif args.command == "profile":
+            source, shader_hash, relief_hash, experiment = expected_inputs()
+            name = args.bundle.name
+            need(name in ("baseline", "core", "low", "high"), "name the capture directory for its preset")
+            need(not (args.bundle / "PILOT").exists(), "diagnostic pilot")
+            run, result = check_run(args.bundle.parent, name, source, shader_hash, relief_hash,
+                                    experiment, set(), jar)
+            print(json.dumps({"source": source, "shader_pack_sha256": shader_hash,
+                              "os": run["os"], "gl_renderer": run["gl_renderer"], "gl_version": run["gl_version"],
+                              "capture": result}, indent=2))
         else:
-            result = verify(args.bundle)
+            result = verify(args.bundle, jar)
             if args.command == "report":
                 print(json.dumps(result, indent=2))
             else:

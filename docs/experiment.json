@@ -3,7 +3,10 @@
   "seed": 714203155,
   "core_gate": {
     "hardware": "Apple M2",
-    "framebuffer": [1920, 1080],
+    "framebuffer": [
+      1920,
+      1080
+    ],
     "view_distance": 8,
     "simulation_distance": 5,
     "vsync": false,
@@ -15,5 +18,24 @@
   "baseline": "Iris and Sodium installed, shader disabled, original relief pack enabled",
   "candidate": "Same setup with Worldlight Core, profile defaults and original relief pack enabled",
   "unit": "Monotonic wall nanoseconds between client render returns",
-  "gpu_memory": "unavailable for Apple unified memory via the capture interface"
+  "gpu_memory": "unavailable for Apple unified memory via the capture interface",
+  "churn_gate": {
+    "seconds": 7200,
+    "minimum_cycles": 228,
+    "maximum_cycle_gap_seconds": 65,
+    "warmup_seconds": 300,
+    "window_seconds": 600,
+    "minimum_samples_in_window": 500,
+    "max_rss_p90_growth_bytes": 268435456
+  },
+  "cave_light_gate": {
+    "region": [
+      0.35,
+      0.42,
+      0.69,
+      0.78
+    ],
+    "maximum_unedited_mean_display_luma": 70,
+    "minimum_edit_mean_display_luma_gain": 8
+  }
 }
