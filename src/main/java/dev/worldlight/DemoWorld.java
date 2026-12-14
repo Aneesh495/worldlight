@@ -56,6 +56,10 @@ final class DemoWorld {
 
     static boolean isShowcase(IntegratedServer server) {
         if (server == null || server.isRemote() || !NAME.equals(server.getSaveProperties().getLevelName())) return false;
+        Path directory = server.getSavePath(WorldSavePath.ROOT).toAbsolutePath().normalize().getFileName();
+        if (directory == null || !(directory.toString().equals(SAVE) || directory.toString().equals(BENCH_SAVE))) {
+            return false;
+        }
         ServerWorld world = server.getOverworld();
         return world != null && world.getSeed() == SEED;
     }
