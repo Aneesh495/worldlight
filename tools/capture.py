@@ -11,6 +11,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from geometry import pack as relief_pack
 from shaders import ROOT, package, presets
 
 
@@ -24,7 +25,7 @@ def terminate_group(process):
             process.wait()
 
 
-def run(profile, output, pilot, width, height):
+def run(profile, output, pilot, width, height, dev=False, assets=None):
     output = output.resolve()
     if output.exists():
         raise ValueError(f"Capture path already exists: {output}")
@@ -43,8 +44,20 @@ def run(profile, output, pilot, width, height):
     shaders = stage / "shaderpacks"
     shaders.mkdir()
     pack = shaders / "Worldlight.zip"
-    package(pack)
-    pack_digest = hashlib.file_digest(pack.open("rb"), "sha256").hexdigest()
+    if assets is None:
+        package(pack)
+    else:
+        shutil.copyfile(assets / "Worldlight-Shader.zip", pack)
+    with pack.open("rb") as file:
+        pack_digest = hashlib.file_digest(file, "sha256").hexdigest()
+    relief = stage / "resourcepacks" / "Worldlight-Relief.zip"
+    if assets is None:
+        relief_pack(relief)
+    else:
+        relief.parent.mkdir()
+        shutil.copyfile(assets / "Worldlight-Relief.zip", relief)
+    with relief.open("rb") as file:
+        relief_digest = hashlib.file_digest(file, "sha256").hexdigest()
     config.joinpath("iris.properties").write_text(
         f"enableShaders={str(profile != 'baseline').lower()}\nshaderPack=Worldlight.zip\nmaxShadowRenderDistance=8\n"
     )
@@ -55,7 +68,7 @@ def run(profile, output, pilot, width, height):
     stage.joinpath("options.txt").write_text(
         "renderDistance:8\nsimulationDistance:5\nenableVsync:false\nmaxFps:260\n"
         f"overrideWidth:{width}\noverrideHeight:{height}\nfullscreen:false\npauseOnLostFocus:false\n"
-        'fov:0.0\nresourcePacks:[]\nsoundCategory_master:0.0\n'
+        'fov:0.0\nresourcePacks:["file/Worldlight-Relief.zip"]\nsoundCategory_master:0.0\n'
     )
     log_path = output.parent / (output.name + ".client.log")
     rss_path = output.parent / (output.name + ".rss.csv")
@@ -66,9 +79,15 @@ def run(profile, output, pilot, width, height):
         "WORLDLIGHT_CAPTURE_PROFILE": profile,
         "WORLDLIGHT_CAPTURE_SOURCE": sha,
         "WORLDLIGHT_CAPTURE_PACK": pack_digest,
+        "WORLDLIGHT_CAPTURE_RELIEF": relief_digest,
     }
-    command = ["./gradlew", "--console=plain", "-PwithIris",
-               f"-PinstanceDir={stage.relative_to(ROOT)}", "runClient"]
+    command = ["./gradlew", "--console=plain", f"-PinstanceDir={stage.relative_to(ROOT)}"]
+    if dev:
+        command.extend(["-PwithIris", "runClient"])
+    else:
+        command.extend(["-PproductionCapture", "captureProduction"])
+        if assets is not None:
+            command.append(f"-PreleaseJar={assets / 'worldlight-client.jar'}")
     deadline = time.monotonic() + 570
     run_started = time.monotonic_ns()
     with log_path.open("x") as log, rss_path.open("x") as rss:
@@ -96,7 +115,7 @@ def run(profile, output, pilot, width, height):
         raise RuntimeError(f"Client did not complete capture (exit {process.returncode}). See {log_path} and {stage}.")
     log = log_path.read_text()
     live = [line for line in log.splitlines() if "WORLDLIGHT_" in line and "FAILED" not in line]
-    graphics = [line for line in log.splitlines() if re.search(r"\bOpenGL (Vendor|Renderer|Version):|\bUsing shaderpack:", line)]
+    graphics = [line for line in log.splitlines() if re.search(r"\bOpenGL (Vendor|Renderer|Version):|\bUsing shaderpack:|\bProfile:", line)]
     (output / "client-events.log").write_text("\n".join(graphics + live) + "\n")
     shutil.copyfile(rss_path, output / "rss.csv")
     (output / "pid.txt").unlink()
@@ -113,5 +132,10 @@ if __name__ == "__main__":
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--width", type=int, default=960)
     parser.add_argument("--height", type=int, default=540)
+    parser.add_argument("--dev", action="store_true")
+    parser.add_argument("--assets", type=Path)
     args = parser.parse_args()
-    run(args.profile, args.output, args.pilot, args.width, args.height)
+    if args.assets and args.dev:
+        parser.error("--assets requires the production launcher")
+    run(args.profile, args.output, args.pilot, args.width, args.height, args.dev,
+        args.assets.resolve() if args.assets else None)

@@ -8,6 +8,6 @@ rain-courtyard,0.5,106.0,19.0,-164,16,7200,true,none
 moving-figure,1.5,105.0,13.4,180,3,4000,false,move
 portal-gallery,1.5,106.0,-16.0,180,0,12000,false,none
 colored-glass,17.5,107.0,20.0,180,7,5300,false,none
-far-terrain,-10.5,127.0,-15.5,-111,5,3400,false,none
+far-terrain,-10.5,127.0,-15.5,-111,25,3400,false,none
 edited-light,-40.0,105.0,30.0,180,0,6100,false,edit
 blue-hour,2.0,112.0,33.5,180,10,13840,false,none

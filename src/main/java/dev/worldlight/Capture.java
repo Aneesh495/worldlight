@@ -36,6 +36,7 @@ final class Capture {
     private final String profile;
     private final String source;
     private final String packDigest;
+    private final String reliefDigest;
     private final String startedAt = Instant.now().toString();
     private final long started = System.nanoTime();
     private final long[] frames = new long[MAX_FRAMES];
@@ -51,11 +52,12 @@ final class Capture {
     private long previousFrame;
     private CompletableFuture<Void> transition;
 
-    private Capture(Path output, String profile, String source, String packDigest) {
+    private Capture(Path output, String profile, String source, String packDigest, String reliefDigest) {
         this.output = output;
         this.profile = profile;
         this.source = source;
         this.packDigest = packDigest;
+        this.reliefDigest = reliefDigest;
     }
 
     static Capture requested() {
@@ -64,11 +66,12 @@ final class Capture {
         String profile = System.getProperty("worldlight.capture.profile", "");
         String source = System.getProperty("worldlight.capture.source", "");
         String packDigest = System.getProperty("worldlight.capture.pack", "");
+        String reliefDigest = System.getProperty("worldlight.capture.relief", "");
         if (!List.of("baseline", "low", "core", "high").contains(profile) ||
-                !source.matches("[0-9a-f]{40}") || !packDigest.matches("[0-9a-f]{64}")) {
+                !source.matches("[0-9a-f]{40}") || !packDigest.matches("[0-9a-f]{64}") || !reliefDigest.matches("[0-9a-f]{64}")) {
             throw new IllegalArgumentException("Capture requires a valid profile, source SHA and shader archive hash");
         }
-        return new Capture(Path.of(directory).toAbsolutePath(), profile, source, packDigest);
+        return new Capture(Path.of(directory).toAbsolutePath(), profile, source, packDigest, reliefDigest);
     }
 
     void tick(MinecraftClient client, CompletableFuture<Boolean> fixture) {
@@ -218,7 +221,9 @@ final class Capture {
         Map<String, Object> run = new LinkedHashMap<>();
         run.put("schema", 1);
         run.put("source", source);
+        run.put("relief_enabled", client.getResourcePackManager().getEnabledIds().contains("file/Worldlight-Relief.zip"));
         run.put("shader_pack_sha256", packDigest);
+        run.put("relief_pack_sha256", reliefDigest);
         run.put("profile", profile);
         run.put("seed", DemoWorld.SEED);
         run.put("fixture_sha256", DemoWorld.FIXTURE);
