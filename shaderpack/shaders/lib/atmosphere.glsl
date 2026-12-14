@@ -61,7 +61,6 @@ vec3 clouds(vec3 background, vec3 ray, vec3 sun) {
 
 vec3 aerialPerspective(vec3 color, vec3 relative, vec3 sun, float skyLight) {
     float distanceToCamera = length(relative);
-    vec3 ray = unit(relative);
     if (isEyeInWater == 1) {
         vec3 transmit = exp(-distanceToCamera * vec3(0.15, 0.063, 0.035));
         return color * transmit + vec3(0.035, 0.16, 0.20) * (1.0 - transmit);
@@ -70,9 +69,11 @@ vec3 aerialPerspective(vec3 color, vec3 relative, vec3 sun, float skyLight) {
         vec3 medium = isEyeInWater == 2 ? vec3(0.70, 0.15, 0.017) : vec3(0.38, 0.50, 0.67);
         return mix(color, medium, 1.0 - exp(-distanceToCamera * 0.52));
     }
+    float visibility = daylightVisibility(skyLight);
+    if (visibility <= 0.0) return color;
     float nearGround = exp(-max(0.0, cameraPosition.y - 68.0) / 130.0);
     float density = (0.0023 + 0.0073 * rainStrength) * (0.60 + 0.40 * nearGround) * float(WL_FOG) / 100.0;
-    float fogAmount = (1.0 - exp(-distanceToCamera * density)) * daylightVisibility(skyLight);
-    return mix(color, atmosphere(ray, sun, false), fogAmount);
+    float fogAmount = (1.0 - exp(-distanceToCamera * density)) * visibility;
+    return mix(color, atmosphere(unit(relative), sun, false), fogAmount);
 }
 #endif

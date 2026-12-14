@@ -55,10 +55,14 @@ vec3 shadeSurface(vec3 base, int id, vec3 eye, vec3 relative, vec4 normalLight, 
 #endif
     vec3 ambient = skyDiffuse(lights.y, normal, sun) + blockDiffuse(lights.x) + vec3(0.022, 0.023, 0.028);
     float occlusion = mix(0.48, 1.0, ao) * indirect.contact;
-    vec3 reflection = atmosphere(reflect(-viewer, normal), sun, false);
-    float reflectedSkyAccess = sky * smoothstep(-0.12, 0.41, reflect(-viewer, normal).y);
-    vec3 spec = reflection * reflectedSkyAccess * mix(0.14, 0.72, max(wet, surface.metalness));
-    spec *= fresnel(mix(vec3(0.038), base, surface.metalness), dot(viewer, normal));
+    vec3 reflected = reflect(-viewer, normal);
+    float reflectedSkyAccess = sky * smoothstep(-0.12, 0.41, reflected.y);
+    vec3 spec = vec3(0.0);
+    if (reflectedSkyAccess > 0.0) {
+        spec = atmosphere(reflected, sun, false) * reflectedSkyAccess *
+               mix(0.14, 0.72, max(wet, surface.metalness)) *
+               fresnel(mix(vec3(0.038), base, surface.metalness), dot(viewer, normal));
+    }
     vec3 radiance = beam + spec + base * (ambient * occlusion * (1.0 - surface.metalness * 0.56) +
                                         indirect.bounce + surface.emission);
 #ifdef WL_DEBUG
