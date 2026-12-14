@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "seed": 714203155,
+  "core_gate": {
+    "hardware": "Apple M2",
+    "framebuffer": [1920, 1080],
+    "view_distance": 8,
+    "simulation_distance": 5,
+    "vsync": false,
+    "minimum_sample_ns": 2000000000,
+    "p50_max_ns": 16666667,
+    "p95_max_ns": 33333334,
+    "max_frame_count_per_station": 2000
+  },
+  "baseline": "Iris and Sodium installed, shader disabled, original relief pack enabled",
+  "candidate": "Same setup with Worldlight Core, profile defaults and original relief pack enabled",
+  "unit": "Monotonic wall nanoseconds between client render returns",
+  "gpu_memory": "unavailable for Apple unified memory via the capture interface"
+}

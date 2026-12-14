@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Verify an existing Worldlight campaign against independent source contracts."""
+import argparse
+import csv
+import hashlib
+import json
+import math
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import zlib
+from pathlib import Path
+
+from demo_pack import DEMO
+from geometry import pack as relief_pack
+from shaders import ROOT, package
+
+PROFILES = ("baseline", "core")
+PNGSIG = b"\x89PNG\r\n\x1a\n"
+MAX_FILE = 16_000_000
+MAX_BUNDLE = 420_000_000
+
+
+class InvalidEvidence(ValueError):
+    pass
+
+
+def need(condition, reason):
+    if not condition:
+        raise InvalidEvidence(reason)
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def git_sha():
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+
+
+def route():
+    with (DEMO / "route.csv").open(newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+def paths_for(profile):
+    ordinary = ["client-events.log", "rss.csv", "run.json"]
+    captures = [row["station"] + "." + extension for row in route() for extension in ("csv", "png")]
+    return [f"{profile}/{name}" for name in ordinary + captures]
+
+
+def manifests(root):
+    result = {}
+    total = 0
+    for profile in PROFILES:
+        need(not (root / profile / "PILOT").exists(), f"{profile}: diagnostic pilot")
+        for relative in paths_for(profile):
+            path = root / relative
+            need(path.is_file() and not path.is_symlink() and not path.parent.is_symlink(),
+                 f"missing or unsafe file {relative}")
+            size = path.stat().st_size
+            need(0 < size <= MAX_FILE, f"invalid file size {relative}")
+            total += size
+            need(total <= MAX_BUNDLE, "evidence bundle exceeds size limit")
+            result[relative] = sha(path)
+    return result
+
+
+def seal(root):
+    manifest = json.dumps(manifests(root), indent=2, sort_keys=True) + "\n"
+    with tempfile.NamedTemporaryFile(mode="w", dir=root, prefix=".evidence-", delete=False) as temporary:
+        path = Path(temporary.name)
+        temporary.write(manifest)
+    path.replace(root / "manifest.json")
+
+
+def inspect_png(path):
+    data = path.read_bytes()
+    need(data.startswith(PNGSIG), f"{path.name}: PNG signature")
+    offset = len(PNGSIG)
+    width = height = channels = 0
+    image = bytearray()
+    end = False
+    while offset + 12 <= len(data):
+        length, kind = struct.unpack_from(">I4s", data, offset)
+        stop = offset + 12 + length
+        need(stop <= len(data), f"{path.name}: truncated PNG chunk")
+        body = data[offset + 8:stop - 4]
+        crc = struct.unpack_from(">I", data, stop - 4)[0]
+        need(zlib.crc32(kind + body) == crc, f"{path.name}: PNG CRC")
+        if kind == b"IHDR":
+            need(offset == len(PNGSIG) and length == 13, f"{path.name}: PNG header")
+            width, height, depth, color, compress, filter_method, interlace = struct.unpack(">2I5B", body)
+            need(1 <= width <= 3840 and 1 <= height <= 2160 and depth == 8 and color in (2, 6) and
+                 compress == filter_method == interlace == 0, f"{path.name}: PNG format")
+            channels = 3 if color == 2 else 4
+        if kind == b"IDAT":
+            image.extend(body)
+        if kind == b"IEND":
+            need(length == 0 and stop == len(data), f"{path.name}: PNG end")
+            end = True
+            break
+        offset = stop
+    need(end and channels and image, f"{path.name}: missing image chunks")
+    stride = width * channels + 1
+    decoder = zlib.decompressobj()
+    raw = decoder.decompress(image, (stride * height) + 1)
+    need(decoder.eof and not decoder.unused_data and len(raw) == stride * height and
+         all(f <= 4 for f in raw[::stride]), f"{path.name}: bad PNG scanlines")
+    need(len(set(raw[1:])) >= 32, f"{path.name}: degenerate capture")
+    return (width, height), hashlib.sha256(raw).hexdigest()
+
+
+def csv_rows(path, header):
+    with path.open(newline="") as stream:
+        reader = csv.reader(stream, strict=True)
+        need(next(reader, []) == header, f"{path.name}: CSV header")
+        rows = list(reader)
+    need(all(len(row) == len(header) for row in rows), f"{path.name}: malformed CSV row")
+    return rows
+
+
+def nearest_rank(values, percent):
+    return sorted(values)[math.ceil(len(values) * percent / 100) - 1]
+
+
+def check_run(root, profile, source, shader, relief, experiment, pngs):
+    context = root / profile
+    run = json.loads((context / "run.json").read_text())
+    need(run["schema"] == 1 and run["profile"] == profile, f"{profile}: run identity")
+    need(run["source"] == source, f"{profile}: source identity")
+    need(run["shader_pack_sha256"] == shader and run["relief_pack_sha256"] == relief, f"{profile}: package identity")
+    need(run["seed"] == experiment["seed"], f"{profile}: world seed")
+    need(run["route_sha256"] == sha(DEMO / "route.csv"), f"{profile}: route identity")
+    need(run["fixture_sha256"] == sha(DEMO / "world.mcfunction"), f"{profile}: fixture identity")
+    need(run["relief_enabled"] is True, f"{profile}: relief resource pack missing")
+    expected_versions = {"minecraft": "1.21.1", "fabricloader": "0.16.14", "fabric-api": "0.116.19+1.21.1",
+                         "iris": "1.8.8+mc1.21.1", "sodium": "0.6.13+mc1.21.1"}
+    need(all(run[key] == value for key, value in expected_versions.items()), f"{profile}: game tuple")
+    need(run["java"].startswith("21.") and all(run[key] for key in ("gl_renderer", "gl_vendor", "gl_version")),
+         f"{profile}: graphics environment")
+    events = (context / "client-events.log").read_text()
+    need(f"OpenGL Renderer: {run['gl_renderer']}" in events, f"{profile}: graphics event")
+    if profile == "core":
+        need("Profile: CORE (+0 options changed by user)" in events and "Using shaderpack: Worldlight.zip" in events,
+             "core: shader load or profile event")
+    else:
+        need("Using shaderpack:" not in events, "baseline: shader load event")
+    rows = route()
+    need(isinstance(run["stages"], list) and len(run["stages"]) == len(rows), f"{profile}: route cardinality")
+    need(f"WORLDLIGHT_COMPLETE profile={profile} stages={len(rows)} shader_sha256={shader}" in events,
+         f"{profile}: capture completion event")
+    need(f"WORLDLIGHT_FIXTURE seed={experiment['seed']} digest={run['fixture_sha256']}" in events,
+         f"{profile}: fixture event")
+    gate = experiment["core_gate"]
+    combined = []
+    stage_outcomes = []
+    for index, (expected, observed) in enumerate(zip(rows, run["stages"], strict=True)):
+        station = expected["station"]
+        label = f"{profile}/{station}"
+        need(observed["station"] == station and
+             f"WORLDLIGHT_STATION profile={profile} name={station} index={index}" in events, f"{label}: route order")
+        need(observed["time"] == int(expected["time"]), f"{label}: world time")
+        rain = observed["rain"]
+        need(math.isfinite(rain) and (0.90 <= rain <= 1 if expected["rain"] == "true" else 0 <= rain <= 0.02),
+             f"{label}: weather")
+        for axis in ("x", "y", "z", "yaw", "pitch"):
+            delta = observed[axis] - float(expected[axis])
+            if axis == "yaw":
+                delta = math.remainder(delta, 360)
+            need(math.isfinite(delta) and abs(delta) <= 0.20, f"{label}: camera {axis}")
+        need(observed["iris_active"] is (profile != "baseline"), f"{label}: Iris active state")
+        if station in ("torch-cave", "edited-light"):
+            expected_edit = "sea_lantern" if station == "edited-light" else "chiseled_stone_bricks"
+            need(observed["edit_block"] == f"minecraft:{expected_edit}", f"{label}: live edit")
+        data = csv_rows(context / (station + ".csv"), ["frame", "interval_ns"])
+        need(15 <= len(data) <= gate["max_frame_count_per_station"], f"{label}: frame cardinality")
+        need(all(int(row[0]) == step for step, row in enumerate(data, 1)), f"{label}: frame sequence")
+        samples = [int(row[1]) for row in data]
+        need(all(0 < interval < 2_000_000_000 for interval in samples), f"{label}: frame interval")
+        elapsed = observed["sample_elapsed_ns"]
+        need(sum(samples) == elapsed and elapsed >= gate["minimum_sample_ns"] and
+             len(samples) == observed["samples"], f"{label}: frame clock replay")
+        ranks = {f"p{q}_ns": nearest_rank(samples, q) for q in (50, 95, 99)}
+        need(all(observed[key] == value for key, value in ranks.items()), f"{label}: percentile replay")
+        dimensions, png = inspect_png(context / (station + ".png"))
+        need(dimensions == (observed["width"], observed["height"]), f"{label}: framebuffer width and height")
+        need(png not in pngs, f"{label}: screenshot reuse")
+        pngs.add(png)
+        need(f"WORLDLIGHT_CAPTURE profile={profile} station={station} frames={len(samples)} "
+             f"framebuffer={dimensions[0]}x{dimensions[1]} p95_ns={ranks['p95_ns']}" in events,
+             f"{label}: capture event")
+        combined.extend(samples)
+        stage_outcomes.append({"station": station, "frames": len(samples), "framebuffer": list(dimensions), **ranks})
+    rss = csv_rows(context / "rss.csv", ["elapsed_ns", "rss_bytes"])
+    ticks = [int(row[0]) for row in rss]
+    memory = [int(row[1]) for row in rss]
+    need(len(memory) >= 10 and all(0 < byte_count <= 8_000_000_000 for byte_count in memory) and
+         ticks == sorted(set(ticks)), f"{profile}: process RSS series")
+    return run, {
+        "profile": profile,
+        "frames": len(combined),
+        **{f"p{q}_ns": nearest_rank(combined, q) for q in (50, 95, 99)},
+        "peak_rss_bytes": max(memory),
+        "peak_sampled_java_heap_bytes": max(s["heap_used_bytes"] for s in run["stages"]),
+        "rss_samples": len(memory),
+        "gpu_memory_bytes": None,
+        "stations": stage_outcomes,
+    }
+
+
+def verify(root):
+    recorded = json.loads((root / "manifest.json").read_text())
+    need(recorded == manifests(root), "evidence file integrity")
+    experiment = json.loads((ROOT / "docs/experiment.json").read_text())
+    source = git_sha()
+    with tempfile.TemporaryDirectory(prefix="worldlight-verify-") as scratch:
+        shader = Path(scratch) / "shader.zip"
+        relief = Path(scratch) / "relief.zip"
+        package(shader)
+        relief_pack(relief)
+        shader_hash, relief_hash = sha(shader), sha(relief)
+    pngs = set()
+    runs, report = zip(*(check_run(root, profile, source, shader_hash, relief_hash, experiment, pngs)
+                         for profile in PROFILES), strict=True)
+    match_on = ("minecraft", "fabricloader", "fabric-api", "iris", "sodium", "java", "os", "arch", "gl_vendor",
+                "gl_renderer", "gl_version", "view_distance", "simulation_distance", "max_fps_setting", "vsync", "fov")
+    need(all(runs[0][key] == runs[1][key] for key in match_on), "unmatched comparison configuration")
+    need(all(a["framebuffer"] == b["framebuffer"] for a, b in zip(report[0]["stations"], report[1]["stations"], strict=True)),
+         "unmatched comparison resolution")
+    gate = experiment["core_gate"]
+    qualified = all(runs[1][key] == value for key, value in {
+        "gl_renderer": gate["hardware"], "view_distance": gate["view_distance"],
+        "simulation_distance": gate["simulation_distance"], "vsync": gate["vsync"]}.items())
+    qualified = qualified and all(s["framebuffer"] == gate["framebuffer"] for s in report[1]["stations"])
+    passed = all(s["p50_ns"] <= gate["p50_max_ns"] and s["p95_ns"] <= gate["p95_max_ns"] for s in report[1]["stations"])
+    return {"source": source, "shader_pack_sha256": shader_hash, "geometry_pack_sha256": relief_hash,
+            "hardware": {key: runs[1][key] for key in match_on},
+            "core_gate": ("passed" if passed else "failed") if qualified else "unverified",
+            "comparisons": list(report)}
+
+
+def mutate_json(path, mutation):
+    document = json.loads(path.read_text())
+    mutation(document)
+    path.write_text(json.dumps(document))
+
+
+def negative(root):
+    verify(root)
+    scenarios = [
+        ("false world seed", "world seed", lambda p: mutate_json(p / "core/run.json", lambda d: d.update(seed=1))),
+        ("changed camera", "camera z", lambda p: mutate_json(p / "core/run.json", lambda d: d["stages"][0].update(z=0))),
+        ("fabricated percentile", "percentile replay", lambda p: mutate_json(p / "core/run.json", lambda d: d["stages"][0].update(p95_ns=1))),
+        ("false dry weather", "weather", lambda p: mutate_json(p / "core/run.json", lambda d: d["stages"][5].update(rain=0))),
+        ("relabelled screenshot", "screenshot reuse",
+         lambda p: shutil.copyfile(p / "core/harbor-sunrise.png", p / "core/alpine-snow.png")),
+        ("invalid sample replay", "frame sequence", lambda p: (p / "core/harbor-sunrise.csv").write_text(
+            (p / "core/harbor-sunrise.csv").read_text().replace("\n1,", "\n0,", 1))),
+        ("file corruption", "file integrity", lambda p: (p / "core/rain-courtyard.csv").write_text("changed\n")),
+        ("missing input", "missing or unsafe", lambda p: (p / "core/underwater.csv").unlink()),
+    ]
+    for title, expected, mutation in scenarios:
+        with tempfile.TemporaryDirectory(prefix="worldlight-negative-") as temp:
+            trial = Path(temp) / "evidence"
+            shutil.copytree(root, trial, ignore=shutil.ignore_patterns("*.client.log", "*.rss.csv", "report.json"))
+            mutation(trial)
+            if title not in ("file corruption", "missing input"):
+                seal(trial)
+            try:
+                verify(trial)
+            except InvalidEvidence as error:
+                need(expected in str(error), f"{title}: unexpected rejection {error}")
+                print(f"rejected {title} ({error})")
+            else:
+                raise InvalidEvidence(f"accepted {title}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=["seal", "verify", "report", "negative"])
+    parser.add_argument("bundle", type=Path)
+    args = parser.parse_args()
+    try:
+        if args.command == "seal":
+            seal(args.bundle)
+        elif args.command == "negative":
+            negative(args.bundle)
+        else:
+            result = verify(args.bundle)
+            if args.command == "report":
+                print(json.dumps(result, indent=2))
+            else:
+                print(f"verified {len(route())} matched stations, Core timing gate {result['core_gate']}")
+    except (ValueError, OSError, KeyError, TypeError, zlib.error) as error:
+        raise SystemExit(f"evidence rejected: {error}") from error
+
+
+if __name__ == "__main__":
+    main()
