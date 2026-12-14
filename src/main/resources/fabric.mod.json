@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "worldlight",
+  "version": "${version}",
+  "name": "Worldlight",
+  "description": "Local graphics showcase and frame capture for the Worldlight shader pack.",
+  "authors": ["Worldlight contributors"],
+  "environment": "client",
+  "entrypoints": {"client": ["dev.worldlight.Worldlight"]},
+  "license": "MIT",
+  "depends": {
+    "java": ">=21",
+    "minecraft": "1.21.1",
+    "fabricloader": ">=0.16.14",
+    "fabric-api": ">=0.116.19"
+  }
+}
