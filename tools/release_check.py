@@ -30,6 +30,9 @@ def main(distribution):
         jar = target / "worldlight-client.jar"
         shutil.copyfile(distribution / jar.name, jar)
         with zipfile.ZipFile(jar) as archive:
+            corrupt_entry = archive.testzip()
+            if corrupt_entry is not None:
+                raise ValueError(f"{jar.name} is corrupt: {corrupt_entry}")
             spec = json.loads(archive.read("fabric.mod.json"))
             if spec["id"] != "worldlight" or spec["environment"] != "client":
                 raise ValueError("Incorrect mod identity")
