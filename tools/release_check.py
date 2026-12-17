@@ -37,10 +37,24 @@ def main(distribution):
             if spec["id"] != "worldlight" or spec["environment"] != "client":
                 raise ValueError("Incorrect mod identity")
             files = set(archive.namelist())
-            entry = spec["entrypoints"]["client"][0].replace(".", "/") + ".class"
-            needed = {entry, "dev/worldlight/mixin/CaptureFrame.class", "worldlight.mixins.json",
+            entrypoints = spec.get("entrypoints", {})
+            client_entries = entrypoints.get("client") if isinstance(entrypoints, dict) else None
+            if not isinstance(client_entries, list) or not client_entries:
+                raise ValueError("Fabric client entrypoints must be a nonempty list")
+            needed = {"dev/worldlight/mixin/CaptureFrame.class", "worldlight.mixins.json",
                       "worldlight/demo/route.csv", "worldlight/demo/world.mcfunction", "LICENSE"}
-            if not needed <= files or any(name.startswith(("net/minecraft/", "net/irisshaders/")) for name in files):
+            for entry in client_entries:
+                if isinstance(entry, dict):
+                    if entry.get("adapter", "default") != "default":
+                        raise ValueError("Worldlight uses only the default Fabric language adapter")
+                    entry = entry.get("value")
+                if not isinstance(entry, str) or not entry.split("::", 1)[0]:
+                    raise ValueError("Invalid Fabric client entrypoint")
+                needed.add(entry.split("::", 1)[0].replace(".", "/") + ".class")
+            missing = sorted(needed - files)
+            if missing:
+                raise ValueError(f"Missing Worldlight JAR entries: {', '.join(missing)}")
+            if any(name.startswith(("net/minecraft/", "net/irisshaders/")) for name in files):
                 raise ValueError("Incorrect original-code package boundary")
         print("Standalone shader, relief, demo and Fabric JAR layouts verified")
 
