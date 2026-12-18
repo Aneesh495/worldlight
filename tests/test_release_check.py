@@ -14,6 +14,8 @@ from demo_pack import pack as demo_pack
 from geometry import pack as relief_pack
 from shaders import package as shader_pack
 
+CAPTURE_CONFIG = json.dumps({"package": "dev.worldlight.mixin", "client": ["CaptureFrame"]})
+
 
 class ReleaseCheck(unittest.TestCase):
     def test_detects_a_damaged_jar_entry_not_read_for_metadata(self):
@@ -36,7 +38,7 @@ class ReleaseCheck(unittest.TestCase):
                     "worldlight.mixins.json", "worldlight/demo/route.csv",
                     "worldlight/demo/world.mcfunction",
                 ):
-                    archive.writestr(path, b"fixture")
+                    archive.writestr(path, CAPTURE_CONFIG if path == "worldlight.mixins.json" else b"fixture")
 
             command = [sys.executable, str(ROOT / "tools" / "release_check.py"), str(distribution)]
             clean = subprocess.run(command, cwd=distribution, capture_output=True, text=True, timeout=25)
@@ -74,7 +76,7 @@ class ReleaseCheck(unittest.TestCase):
                             "worldlight.mixins.json", "worldlight/demo/route.csv",
                             "worldlight/demo/world.mcfunction", "LICENSE",
                         ):
-                            archive.writestr(path, b"fixture")
+                            archive.writestr(path, CAPTURE_CONFIG if path == "worldlight.mixins.json" else b"fixture")
                         if include_second:
                             archive.writestr("dev/worldlight/ExtraClient.class", b"fixture")
                     result = subprocess.run(command, cwd=distribution, capture_output=True, text=True, timeout=25)
@@ -106,10 +108,38 @@ class ReleaseCheck(unittest.TestCase):
                         }))
                         for path in ("dev/worldlight/Client.class", "dev/worldlight/mixin/CaptureFrame.class",
                                      config, "worldlight/demo/route.csv", "worldlight/demo/world.mcfunction", "LICENSE"):
-                            archive.writestr(path, b"fixture")
+                            archive.writestr(path, CAPTURE_CONFIG if path == "worldlight.mixins.json" else b"fixture")
                     result = subprocess.run(command, cwd=distribution, capture_output=True, text=True, timeout=25)
                     if valid:
                         self.assertEqual(result.returncode, 0, result.stderr)
                     else:
                         self.assertNotEqual(result.returncode, 0, "detached capture config accepted")
                         self.assertIn("Capture mixin must be registered for the client", result.stderr)
+
+    def test_registered_config_must_enable_the_capture_class(self):
+        with tempfile.TemporaryDirectory() as root:
+            distribution = Path(root)
+            shader_pack(distribution / "Worldlight-Shader.zip")
+            demo_pack(distribution / "Worldlight-Demo.zip")
+            relief_pack(distribution / "Worldlight-Relief.zip")
+            config = "worldlight.mixins.json"
+            command = [sys.executable, str(ROOT / "tools" / "release_check.py"), str(distribution)]
+            for client_classes in ([], ["CaptureFrame"]):
+                with self.subTest(client_classes=client_classes):
+                    with zipfile.ZipFile(distribution / "worldlight-client.jar", "w") as archive:
+                        archive.writestr("fabric.mod.json", json.dumps({
+                            "id": "worldlight", "environment": "client", "mixins": [config],
+                            "entrypoints": {"client": ["dev.worldlight.Client"]},
+                        }))
+                        archive.writestr(config, json.dumps({
+                            "package": "dev.worldlight.mixin", "client": client_classes,
+                        }))
+                        for path in ("dev/worldlight/Client.class", "dev/worldlight/mixin/CaptureFrame.class",
+                                     "worldlight/demo/route.csv", "worldlight/demo/world.mcfunction", "LICENSE"):
+                            archive.writestr(path, b"fixture")
+                    result = subprocess.run(command, cwd=distribution, capture_output=True, text=True, timeout=25)
+                    if client_classes:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    else:
+                        self.assertNotEqual(result.returncode, 0, "accepted a disabled capture mixin")
+                        self.assertIn("CaptureFrame must be enabled in worldlight.mixins.json", result.stderr)

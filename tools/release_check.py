@@ -64,6 +64,12 @@ def main(distribution):
             missing = sorted(needed - files)
             if missing:
                 raise ValueError(f"Missing Worldlight JAR entries: {', '.join(missing)}")
+            capture = json.loads(archive.read(mixin_config))
+            if not isinstance(capture, dict) or capture.get("package") != "dev.worldlight.mixin" or not any(
+                isinstance(capture.get(section), list) and "CaptureFrame" in capture[section]
+                for section in ("mixins", "client")
+            ):
+                raise ValueError("CaptureFrame must be enabled in worldlight.mixins.json")
             if any(name.startswith(("net/minecraft/", "net/irisshaders/")) for name in files):
                 raise ValueError("Incorrect original-code package boundary")
         print("Standalone shader, relief, demo and Fabric JAR layouts verified")
