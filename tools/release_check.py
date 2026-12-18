@@ -36,12 +36,22 @@ def main(distribution):
             spec = json.loads(archive.read("fabric.mod.json"))
             if spec["id"] != "worldlight" or spec["environment"] != "client":
                 raise ValueError("Incorrect mod identity")
+            mixin_config = "worldlight.mixins.json"
+            mixins = spec.get("mixins")
+            if not isinstance(mixins, list) or not any(
+                item == mixin_config or (
+                    isinstance(item, dict) and item.get("config") == mixin_config
+                    and item.get("environment", "*") in ("*", "client")
+                )
+                for item in mixins
+            ):
+                raise ValueError("Capture mixin must be registered for the client in fabric.mod.json")
             files = set(archive.namelist())
             entrypoints = spec.get("entrypoints", {})
             client_entries = entrypoints.get("client") if isinstance(entrypoints, dict) else None
             if not isinstance(client_entries, list) or not client_entries:
                 raise ValueError("Fabric client entrypoints must be a nonempty list")
-            needed = {"dev/worldlight/mixin/CaptureFrame.class", "worldlight.mixins.json",
+            needed = {"dev/worldlight/mixin/CaptureFrame.class", mixin_config,
                       "worldlight/demo/route.csv", "worldlight/demo/world.mcfunction", "LICENSE"}
             for entry in client_entries:
                 if isinstance(entry, dict):
