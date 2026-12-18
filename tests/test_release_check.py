@@ -27,6 +27,7 @@ class ReleaseCheck(unittest.TestCase):
             with zipfile.ZipFile(jar, "w", compression=zipfile.ZIP_STORED) as archive:
                 archive.writestr("fabric.mod.json", json.dumps({
                     "id": "worldlight", "environment": "client",
+                    "mixins": ["worldlight.mixins.json"],
                     "entrypoints": {"client": ["dev.worldlight.Client"]},
                 }))
                 archive.writestr("LICENSE", license_fixture)
@@ -62,6 +63,7 @@ class ReleaseCheck(unittest.TestCase):
                     with zipfile.ZipFile(jar, "w") as archive:
                         archive.writestr("fabric.mod.json", json.dumps({
                             "id": "worldlight", "environment": "client",
+                            "mixins": ["worldlight.mixins.json"],
                             "entrypoints": {"client": [
                                 "dev.worldlight.Client",
                                 {"adapter": "default", "value": "dev.worldlight.ExtraClient"},
@@ -81,3 +83,33 @@ class ReleaseCheck(unittest.TestCase):
                     else:
                         self.assertNotEqual(result.returncode, 0, "accepted a JAR missing its second entrypoint")
                         self.assertIn("dev/worldlight/ExtraClient.class", result.stderr)
+
+
+    def test_packaged_capture_config_must_be_registered_for_the_client(self):
+        with tempfile.TemporaryDirectory() as root:
+            distribution = Path(root)
+            shader_pack(distribution / "Worldlight-Shader.zip")
+            demo_pack(distribution / "Worldlight-Demo.zip")
+            relief_pack(distribution / "Worldlight-Relief.zip")
+            config = "worldlight.mixins.json"
+            command = [sys.executable, str(ROOT / "tools" / "release_check.py"), str(distribution)]
+            for registration, valid in (
+                ([], False),
+                ([{"config": config, "environment": "server"}], False),
+                ([{"config": config, "environment": "client"}], True),
+            ):
+                with self.subTest(registration=registration):
+                    with zipfile.ZipFile(distribution / "worldlight-client.jar", "w") as archive:
+                        archive.writestr("fabric.mod.json", json.dumps({
+                            "id": "worldlight", "environment": "client", "mixins": registration,
+                            "entrypoints": {"client": ["dev.worldlight.Client"]},
+                        }))
+                        for path in ("dev/worldlight/Client.class", "dev/worldlight/mixin/CaptureFrame.class",
+                                     config, "worldlight/demo/route.csv", "worldlight/demo/world.mcfunction", "LICENSE"):
+                            archive.writestr(path, b"fixture")
+                    result = subprocess.run(command, cwd=distribution, capture_output=True, text=True, timeout=25)
+                    if valid:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    else:
+                        self.assertNotEqual(result.returncode, 0, "detached capture config accepted")
+                        self.assertIn("Capture mixin must be registered for the client", result.stderr)
