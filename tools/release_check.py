@@ -78,4 +78,11 @@ def main(distribution):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
-    main(parser.parse_args().directory)
+    directory = parser.parse_args().directory
+    try:
+        main(directory)
+    except OSError as error:
+        name = error.filename or directory
+        raise SystemExit(f"Cannot check release distribution {directory}: {name}: {error.strerror or error}")
+    except (ValueError, zipfile.BadZipFile) as error:
+        raise SystemExit(f"Release check failed for {directory}: {error}")

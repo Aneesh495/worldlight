@@ -34,4 +34,8 @@ def pack(target):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path)
-    pack(parser.parse_args().output)
+    output = parser.parse_args().output
+    try:
+        pack(output)
+    except OSError as error:
+        raise SystemExit(f"Cannot write demo pack {output}: {error.strerror or error}")
