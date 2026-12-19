@@ -81,6 +81,9 @@ if __name__ == "__main__":
     parser.add_argument("--pack", type=Path)
     arguments = parser.parse_args()
     if arguments.pack:
-        package(arguments.pack)
+        try:
+            package(arguments.pack)
+        except OSError as error:
+            raise SystemExit(f"Cannot write shader pack {arguments.pack}: {error.strerror or error}")
     else:
         validate()
