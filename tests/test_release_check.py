@@ -143,3 +143,22 @@ class ReleaseCheck(unittest.TestCase):
                     else:
                         self.assertNotEqual(result.returncode, 0, "accepted a disabled capture mixin")
                         self.assertIn("CaptureFrame must be enabled in worldlight.mixins.json", result.stderr)
+
+    def test_malformed_fabric_metadata_names_the_invalid_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            distribution = Path(root)
+            shader_pack(distribution / "Worldlight-Shader.zip")
+            demo_pack(distribution / "Worldlight-Demo.zip")
+            relief_pack(distribution / "Worldlight-Relief.zip")
+            command = [sys.executable, str(ROOT / "tools" / "release_check.py"), str(distribution)]
+            for metadata in ("[]", "{}", None):
+                with self.subTest(metadata=metadata):
+                    with zipfile.ZipFile(distribution / "worldlight-client.jar", "w") as archive:
+                        if metadata is not None:
+                            archive.writestr("fabric.mod.json", metadata)
+                    result = subprocess.run(command, cwd=distribution, capture_output=True,
+                                            text=True, timeout=25)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("fabric.mod.json", result.stderr)
+                    self.assertIn("Release check failed", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)

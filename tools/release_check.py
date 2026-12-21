@@ -33,9 +33,12 @@ def main(distribution):
             corrupt_entry = archive.testzip()
             if corrupt_entry is not None:
                 raise ValueError(f"{jar.name} is corrupt: {corrupt_entry}")
-            spec = json.loads(archive.read("fabric.mod.json"))
-            if spec["id"] != "worldlight" or spec["environment"] != "client":
-                raise ValueError("Incorrect mod identity")
+            try:
+                spec = json.loads(archive.read("fabric.mod.json"))
+            except (KeyError, ValueError) as error:
+                raise ValueError("Missing or unreadable fabric.mod.json") from error
+            if not isinstance(spec, dict) or spec.get("id") != "worldlight" or spec.get("environment") != "client":
+                raise ValueError("Incorrect mod identity in fabric.mod.json")
             mixin_config = "worldlight.mixins.json"
             mixins = spec.get("mixins")
             if not isinstance(mixins, list) or not any(
