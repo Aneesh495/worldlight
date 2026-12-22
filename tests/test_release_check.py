@@ -162,3 +162,35 @@ class ReleaseCheck(unittest.TestCase):
                     self.assertIn("fabric.mod.json", result.stderr)
                     self.assertIn("Release check failed", result.stderr)
                     self.assertNotIn("Traceback", result.stderr)
+
+    def test_rejects_duplicate_jar_entries(self):
+        import warnings
+        with tempfile.TemporaryDirectory() as root:
+            distribution = Path(root)
+            shader_pack(distribution / "Worldlight-Shader.zip")
+            demo_pack(distribution / "Worldlight-Demo.zip")
+            relief_pack(distribution / "Worldlight-Relief.zip")
+            command = [sys.executable, str(ROOT / "tools" / "release_check.py"), str(distribution)]
+            jar = distribution / "worldlight-client.jar"
+            for duplicate in (False, True):
+                with self.subTest(duplicate=duplicate):
+                    with zipfile.ZipFile(jar, "w") as archive:
+                        archive.writestr("fabric.mod.json", json.dumps({
+                            "id": "worldlight", "environment": "client",
+                            "mixins": ["worldlight.mixins.json"],
+                            "entrypoints": {"client": ["dev.worldlight.Client"]},
+                        }))
+                        for name in ("dev/worldlight/Client.class", "dev/worldlight/mixin/CaptureFrame.class",
+                                     "worldlight.mixins.json", "worldlight/demo/route.csv",
+                                     "worldlight/demo/world.mcfunction", "LICENSE"):
+                            archive.writestr(name, CAPTURE_CONFIG if name == "worldlight.mixins.json" else b"fixture")
+                        if duplicate:
+                            with warnings.catch_warnings():
+                                warnings.simplefilter("ignore", UserWarning)
+                                archive.writestr("dev/worldlight/Client.class", b"other bytes")
+                    result = subprocess.run(command, cwd=distribution, capture_output=True, text=True, timeout=25)
+                    if duplicate:
+                        self.assertEqual(result.returncode, 1, result.stdout)
+                        self.assertIn("duplicate JAR entry", result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
