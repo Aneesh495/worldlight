@@ -30,6 +30,11 @@ def main(distribution):
         jar = target / "worldlight-client.jar"
         shutil.copyfile(distribution / jar.name, jar)
         with zipfile.ZipFile(jar) as archive:
+            seen = set()
+            for name in archive.namelist():
+                if name in seen:
+                    raise ValueError(f"duplicate JAR entry: {name}")
+                seen.add(name)
             corrupt_entry = archive.testzip()
             if corrupt_entry is not None:
                 raise ValueError(f"{jar.name} is corrupt: {corrupt_entry}")
