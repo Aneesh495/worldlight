@@ -72,6 +72,9 @@ def main(distribution):
             missing = sorted(needed - files)
             if missing:
                 raise ValueError(f"Missing Worldlight JAR entries: {', '.join(missing)}")
+            empty = sorted(name for name in needed if archive.getinfo(name).file_size == 0)
+            if empty:
+                raise ValueError(f"Empty Worldlight JAR entries: {', '.join(empty)}")
             capture = json.loads(archive.read(mixin_config))
             if not isinstance(capture, dict) or capture.get("package") != "dev.worldlight.mixin" or not any(
                 isinstance(capture.get(section), list) and "CaptureFrame" in capture[section]
