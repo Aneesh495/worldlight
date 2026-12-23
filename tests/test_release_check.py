@@ -194,3 +194,30 @@ class ReleaseCheck(unittest.TestCase):
                         self.assertIn("duplicate JAR entry", result.stderr)
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_rejects_empty_required_jar_entries(self):
+        with tempfile.TemporaryDirectory() as root:
+            distribution = Path(root)
+            shader_pack(distribution / "Worldlight-Shader.zip")
+            demo_pack(distribution / "Worldlight-Demo.zip")
+            relief_pack(distribution / "Worldlight-Relief.zip")
+            jar = distribution / "worldlight-client.jar"
+            command = [sys.executable, str(ROOT / "tools" / "release_check.py"), str(distribution)]
+            for empty in ("dev/worldlight/Client.class", "worldlight/demo/route.csv", None):
+                with self.subTest(empty=empty):
+                    with zipfile.ZipFile(jar, "w") as archive:
+                        archive.writestr("fabric.mod.json", json.dumps({
+                            "id": "worldlight", "environment": "client",
+                            "mixins": ["worldlight.mixins.json"],
+                            "entrypoints": {"client": ["dev.worldlight.Client"]},
+                        }))
+                        for name in ("dev/worldlight/Client.class", "dev/worldlight/mixin/CaptureFrame.class",
+                                     "worldlight.mixins.json", "worldlight/demo/route.csv",
+                                     "worldlight/demo/world.mcfunction", "LICENSE"):
+                            content = CAPTURE_CONFIG if name == "worldlight.mixins.json" else b"fixture"
+                            archive.writestr(name, b"" if name == empty else content)
+                    result = subprocess.run(command, cwd=distribution, capture_output=True,
+                                            text=True, timeout=25)
+                    self.assertEqual(result.returncode, 1 if empty else 0, result.stderr)
+                    if empty:
+                        self.assertIn(empty, result.stderr)
