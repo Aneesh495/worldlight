@@ -41,6 +41,12 @@ def main(distribution):
         with zipfile.ZipFile(jar) as archive:
             seen = set()
             for name in archive.namelist():
+                # JAR names are slash-separated relative paths. Check the
+                # exact spelling rather than normalizing ambiguous members.
+                parts = name.removesuffix("/").split("/")
+                if ("\\" in name or any(part in ("", ".", "..") or ":" in part
+                                        for part in parts)):
+                    raise ValueError(f"Invalid JAR entry: {name}")
                 if name in seen:
                     raise ValueError(f"duplicate JAR entry: {name}")
                 seen.add(name)
