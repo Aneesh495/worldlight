@@ -163,6 +163,27 @@ class ReleaseCheck(unittest.TestCase):
                     self.assertIn("Release check failed", result.stderr)
                     self.assertNotIn("Traceback", result.stderr)
 
+    def test_rejects_ambiguous_fabric_metadata_keys(self):
+        with tempfile.TemporaryDirectory() as root:
+            distribution = Path(root)
+            shader_pack(distribution / "Worldlight-Shader.zip")
+            demo_pack(distribution / "Worldlight-Demo.zip")
+            relief_pack(distribution / "Worldlight-Relief.zip")
+            metadata = json.dumps({"id": "worldlight", "environment": "client",
+                "mixins": ["worldlight.mixins.json"],
+                "entrypoints": {"client": ["dev.worldlight.Client"]}})
+            for duplicated, valid in (("", True), ('"id":"not-worldlight",', False)):
+                with self.subTest(valid=valid):
+                    with zipfile.ZipFile(distribution / "worldlight-client.jar", "w") as archive:
+                        archive.writestr("fabric.mod.json", "{" + duplicated + metadata[1:])
+                        for name in ("dev/worldlight/Client.class", "dev/worldlight/mixin/CaptureFrame.class",
+                                     "worldlight.mixins.json", "worldlight/demo/route.csv",
+                                     "worldlight/demo/world.mcfunction", "LICENSE"):
+                            archive.writestr(name, CAPTURE_CONFIG if name.endswith("mixins.json") else "fixture")
+                    result = subprocess.run([sys.executable, str(ROOT / "tools" / "release_check.py"),
+                        str(distribution)], capture_output=True, text=True, timeout=25)
+                    self.assertEqual(result.returncode == 0, valid, result.stderr)
+
     def test_rejects_duplicate_jar_entries(self):
         import warnings
         with tempfile.TemporaryDirectory() as root:

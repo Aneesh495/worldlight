@@ -12,6 +12,15 @@ from geometry import pack as relief_pack
 from shaders import package as shader_pack
 
 
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON field: {key}")
+        result[key] = value
+    return result
+
+
 def main(distribution):
     with tempfile.TemporaryDirectory(prefix="worldlight-release-check-") as directory:
         target = Path(directory)
@@ -39,7 +48,7 @@ def main(distribution):
             if corrupt_entry is not None:
                 raise ValueError(f"{jar.name} is corrupt: {corrupt_entry}")
             try:
-                spec = json.loads(archive.read("fabric.mod.json"))
+                spec = json.loads(archive.read("fabric.mod.json"), object_pairs_hook=unique_fields)
             except (KeyError, ValueError) as error:
                 raise ValueError("Missing or unreadable fabric.mod.json") from error
             if not isinstance(spec, dict) or spec.get("id") != "worldlight" or spec.get("environment") != "client":
@@ -75,7 +84,7 @@ def main(distribution):
             empty = sorted(name for name in needed if archive.getinfo(name).file_size == 0)
             if empty:
                 raise ValueError(f"Empty Worldlight JAR entries: {', '.join(empty)}")
-            capture = json.loads(archive.read(mixin_config))
+            capture = json.loads(archive.read(mixin_config), object_pairs_hook=unique_fields)
             if not isinstance(capture, dict) or capture.get("package") != "dev.worldlight.mixin" or not any(
                 isinstance(capture.get(section), list) and "CaptureFrame" in capture[section]
                 for section in ("mixins", "client")
