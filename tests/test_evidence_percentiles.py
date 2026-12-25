@@ -107,3 +107,31 @@ class FractionalPatchTests(unittest.TestCase):
             self.assertAlmostEqual(metric["mean_luma"],expected)
             self.assertEqual(metric["coverage_pixels"],1)
             self.assertEqual(metric["touched_pixels"],2)
+
+class CaptureChunkOrderTests(unittest.TestCase):
+    def test_canonical_rgb_chunks_accept_ancillary_and_reject_invalid_order(self):
+        import struct
+        import tempfile
+        import zlib
+        from evidence import inspect_png, PNGSIG
+        from geometry import chunk
+        header = chunk(b"IHDR", struct.pack(">2I5B", 16, 1, 8, 2, 0, 0, 0))
+        raster = zlib.compress(bytes([0]) + bytes(range(48)))
+        first = chunk(b"IDAT", raster[:len(raster)//2])
+        last = chunk(b"IDAT", raster[len(raster)//2:])
+        ancillary = chunk(b"tEXt", b"title\\0capture")
+        end = chunk(b"IEND", b"")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/"capture.png"
+            path.write_bytes(PNGSIG + header + ancillary + first + last + end)
+            self.assertEqual(inspect_png(path)[0], (16, 1))
+            path.write_bytes(PNGSIG + header + first + last + ancillary + end)
+            self.assertEqual(inspect_png(path)[0], (16, 1))
+            for bad in (
+                header + first + ancillary + last + end,
+                header + chunk(b"ABCD", b"") + first + last + end,
+                header + first + chunk(b"PLTE", b"\\x00\\x00\\x00") + last + end,
+            ):
+                with self.subTest(case=len(bad)), self.assertRaises(InvalidEvidence):
+                    path.write_bytes(PNGSIG + bad)
+                    inspect_png(path)
