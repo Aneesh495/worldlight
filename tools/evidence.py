@@ -169,7 +169,12 @@ def csv_rows(path, header):
 
 
 def nearest_rank(values, percent):
-    return sorted(values)[math.ceil(len(values) * percent / 100) - 1]
+    need(type(percent) in (int, float) and 0 < percent <= 100,
+         "invalid nearest-rank percentile")
+    need(bool(values) and all(type(value) in (int, float) and
+                              (type(value) is int or math.isfinite(value)) for value in values),
+         "nearest-rank samples must be finite and nonempty")
+    return sorted(values)[max(1, math.ceil(len(values) * percent / 100)) - 1]
 
 
 def check_churn(context, planned_seconds, events, gate, rss):
