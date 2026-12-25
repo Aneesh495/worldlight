@@ -21,7 +21,12 @@ def pack(target):
         "worldlight-route.csv": route,
         "data/worldlight/function/install.mcfunction": (fixture + "\n").encode(),
     }
+    seen = set()
     for row in csv.DictReader(io.StringIO(route.decode())):
+        station = row["station"]
+        if station in seen:
+            raise ValueError(f"Duplicate station: {station}")
+        seen.add(station)
         rain = "rain" if row["rain"] == "true" else "clear"
         edit = "sea_lantern" if row["action"] == "edit" else "chiseled_stone_bricks"
         location = " ".join(row[k] for k in ("x", "y", "z", "yaw", "pitch"))
@@ -39,3 +44,5 @@ if __name__ == "__main__":
         pack(output)
     except OSError as error:
         raise SystemExit(f"Cannot write demo pack {output}: {error.strerror or error}")
+    except ValueError as error:
+        raise SystemExit(f"Cannot write demo pack {output}: {error}")
