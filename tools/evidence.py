@@ -86,6 +86,7 @@ def inspect_png(path, region=None, *, fractional=False):
     width = height = channels = 0
     image = bytearray()
     end = False
+    seen_idat = idat_closed = seen_palette = False
     while offset + 12 <= len(data):
         length, kind = struct.unpack_from(">I4s", data, offset)
         stop = offset + 12 + length
@@ -93,13 +94,25 @@ def inspect_png(path, region=None, *, fractional=False):
         body = data[offset + 8:stop - 4]
         crc = struct.unpack_from(">I", data, stop - 4)[0]
         need(zlib.crc32(kind + body) == crc, f"{path.name}: PNG CRC")
+        need(all(65 <= value <= 90 or 97 <= value <= 122 for value in kind) and
+             65 <= kind[2] <= 90, f"{path.name}: PNG chunk type")
+        need(kind in (b"IHDR", b"PLTE", b"IDAT", b"IEND") or kind[0] & 32,
+             f"{path.name}: unsupported critical PNG chunk")
+        if seen_idat and kind != b"IDAT":
+            idat_closed = True
         if kind == b"IHDR":
             need(offset == len(PNGSIG) and length == 13, f"{path.name}: PNG header")
             width, height, depth, color, compress, filter_method, interlace = struct.unpack(">2I5B", body)
             need(1 <= width <= 3840 and 1 <= height <= 2160 and depth == 8 and color in (2, 6) and
                  compress == filter_method == interlace == 0, f"{path.name}: PNG format")
             channels = 3 if color == 2 else 4
+        if kind == b"PLTE":
+            need(channels and not seen_idat and not seen_palette and 0 < length <= 768 and length % 3 == 0,
+                 f"{path.name}: PNG palette order or size")
+            seen_palette = True
         if kind == b"IDAT":
+            need(channels and not idat_closed, f"{path.name}: noncontiguous PNG image chunks")
+            seen_idat = True
             image.extend(body)
         if kind == b"IEND":
             need(length == 0 and stop == len(data), f"{path.name}: PNG end")
