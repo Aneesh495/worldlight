@@ -126,6 +126,13 @@ def paeth(left, above, corner):
 
 
 def mean_patch_luma(raw, width, height, channels, region):
+    need(len(region) == 4 and all(type(value) in (int, float) and
+                                  math.isfinite(value) and 0 <= value <= 1
+                                  for value in region), "PNG normalized patch bounds")
+    need(width > 0 and height > 0 and channels in (3, 4) and
+         len(raw) == (width * channels + 1) * height, "PNG patch image shape")
+    need(all(value <= 4 for value in raw[::width * channels + 1]),
+         "PNG patch scanline filters")
     left, top, right, bottom = [int(scale * coordinate)
                                 for scale, coordinate in zip((width, height, width, height), region, strict=True)]
     need(0 <= left < right <= width and 0 <= top < bottom <= height, "PNG patch bounds")
