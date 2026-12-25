@@ -79,7 +79,7 @@ def seal(root):
     path.replace(root / "manifest.json")
 
 
-def inspect_png(path, region=None):
+def inspect_png(path, region=None, *, fractional=False):
     data = path.read_bytes()
     need(data.startswith(PNGSIG), f"{path.name}: PNG signature")
     offset = len(PNGSIG)
@@ -113,7 +113,8 @@ def inspect_png(path, region=None):
     need(decoder.eof and not decoder.unused_data and len(raw) == stride * height and
          all(f <= 4 for f in raw[::stride]), f"{path.name}: bad PNG scanlines")
     need(len(set(raw[1:])) >= 32, f"{path.name}: degenerate capture")
-    luma = mean_patch_luma(raw, width, height, channels, region) if region is not None else None
+    method = fractional_patch_luma if fractional else mean_patch_luma
+    luma = method(raw, width, height, channels, region) if region is not None else None
     return (width, height), hashlib.sha256(raw).hexdigest(), luma
 
 
@@ -125,7 +126,7 @@ def paeth(left, above, corner):
     return above if above_error <= corner_error else corner
 
 
-def mean_patch_luma(raw, width, height, channels, region):
+def validate_patch(raw, width, height, channels, region):
     need(len(region) == 4 and all(type(value) in (int, float) and
                                   math.isfinite(value) and 0 <= value <= 1
                                   for value in region), "PNG normalized patch bounds")
@@ -133,13 +134,15 @@ def mean_patch_luma(raw, width, height, channels, region):
          len(raw) == (width * channels + 1) * height, "PNG patch image shape")
     need(all(value <= 4 for value in raw[::width * channels + 1]),
          "PNG patch scanline filters")
-    left, top, right, bottom = [int(scale * coordinate)
-                                for scale, coordinate in zip((width, height, width, height), region, strict=True)]
-    need(0 <= left < right <= width and 0 <= top < bottom <= height, "PNG patch bounds")
+    return tuple(scale * coordinate for scale, coordinate in
+                 zip((width, height, width, height), region, strict=True))
+
+
+def decoded_patch_rows(raw, width, channels, right, bottom):
+    """Decode the required scanline prefix, preserving PNG predictor context."""
     stride = width * channels + 1
     prefix = right * channels
     previous = bytearray(prefix)
-    weighted_sum = 0
     for y in range(bottom):
         offset = y * stride
         row = bytearray(raw[offset + 1:offset + 1 + prefix])
@@ -159,11 +162,45 @@ def mean_patch_luma(raw, width, height, channels, region):
                     corner = previous[i - channels] if i >= channels else 0
                     predictor = paeth(a, above, corner)
                 row[i] = (row[i] + predictor) & 255
-        if y >= top:
-            for i in range(left * channels, prefix, channels):
-                weighted_sum += 2126 * row[i] + 7152 * row[i + 1] + 722 * row[i + 2]
+        yield y, row
         previous = row
+
+
+def mean_patch_luma(raw, width, height, channels, region):
+    left, top, right, bottom = (int(value) for value in
+                                validate_patch(raw, width, height, channels, region))
+    need(0 <= left < right <= width and 0 <= top < bottom <= height, "PNG patch bounds")
+    weighted_sum = 0
+    for y, row in decoded_patch_rows(raw, width, channels, right, bottom):
+        if y >= top:
+            for i in range(left * channels, right * channels, channels):
+                weighted_sum += 2126 * row[i] + 7152 * row[i + 1] + 722 * row[i + 2]
     return weighted_sum / (10_000 * (right - left) * (bottom - top))
+
+
+def fractional_patch_luma(raw, width, height, channels, region):
+    """Integrate the piecewise-constant decoded pixel image over a rectangle.
+
+    Fractional pixel areas, not a rounded integer selection, supply weights.
+    This diagnostic is not subpixel reconstruction or a replacement for the
+    existing campaign evidence gate.
+    """
+    left, top, right, bottom = validate_patch(raw, width, height, channels, region)
+    dx, dy = right - left, bottom - top
+    need(dx > 0 and dy > 0 and dx * dy > 0, "PNG fractional patch has no measurable area")
+    x0, x1 = math.floor(left), math.ceil(right)
+    y0, y1 = math.floor(top), math.ceil(bottom)
+    columns = [(min(right, x+1) - max(left, x))/dx for x in range(x0, x1)]
+    rows = []
+    for y, row in decoded_patch_rows(raw, width, channels, x1, y1):
+        if y < y0:
+            continue
+        yweight = (min(bottom, y+1) - max(top, y))/dy
+        rows.append(yweight * math.fsum(
+            xweight*(2126*row[i] + 7152*row[i+1] + 722*row[i+2])/10_000
+            for i, xweight in zip(range(x0*channels, x1*channels, channels), columns, strict=True)))
+    return {"mean_luma": math.fsum(rows), "coverage_pixels": dx*dy,
+            "touched_pixels": (x1-x0)*(y1-y0)}
 
 
 def csv_rows(path, header):
@@ -419,11 +456,20 @@ def negative(root, jar=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["seal", "verify", "report", "negative", "profile"])
+    parser.add_argument("command", choices=["seal", "verify", "report", "negative", "profile", "patch"])
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--jar", type=Path)
+    parser.add_argument("--region", nargs=4, type=float, metavar=("LEFT","TOP","RIGHT","BOTTOM"),
+                        help="normalized rectangle for the fractional diagnostic patch command")
     args = parser.parse_args()
     try:
+        if args.command == "patch":
+            need(args.region is not None and args.jar is None, "patch requires --region and no --jar")
+            dimensions, digest, metric = inspect_png(args.bundle, args.region, fractional=True)
+            print(json.dumps({"dimensions": dimensions, "scanline_sha256": digest,
+                              "fractional_patch": metric}, indent=2))
+            return
+        need(args.region is None, "--region applies only to patch")
         jar = sha(args.jar) if args.jar else None
         if args.command == "seal":
             seal(args.bundle)

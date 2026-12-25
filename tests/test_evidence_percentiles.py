@@ -34,3 +34,76 @@ class EvidencePatchTests(unittest.TestCase):
         for bad in [raw[:-1], bytes([5])+raw[1:]]:
             with self.assertRaises(InvalidEvidence):
                 mean_patch_luma(bad, 2, 1, 3, (0,0,1,1))
+
+class FractionalPatchTests(unittest.TestCase):
+    def test_subpixel_boundary_area_and_unchanged_legacy(self):
+        from evidence import fractional_patch_luma
+        raw = bytes([0,255,255,255,0,0,0])
+        boundary = (.375,0,.625,1)
+        self.assertEqual(mean_patch_luma(raw,2,1,3,boundary),255)
+        actual = fractional_patch_luma(raw,2,1,3,boundary)
+        self.assertAlmostEqual(actual["mean_luma"],127.5)
+        self.assertAlmostEqual(actual["coverage_pixels"],.5)
+        self.assertEqual(actual["touched_pixels"],2)
+        tiny = fractional_patch_luma(raw,2,1,3,(.1,0,.2,1))
+        self.assertAlmostEqual(tiny["mean_luma"],255)
+        self.assertAlmostEqual(tiny["coverage_pixels"],.2)
+        with self.assertRaises(InvalidEvidence):
+            mean_patch_luma(raw,2,1,3,(.1,0,.2,1))
+        for region in [(0,0,0,1),(.8,0,.2,1),(0,0,float("nan"),1)]:
+            with self.assertRaises(InvalidEvidence):
+                fractional_patch_luma(raw,2,1,3,region)
+
+    def test_exact_rational_overlap_oracle(self):
+        from fractions import Fraction as F
+        from evidence import fractional_patch_luma
+        import random
+        rng=random.Random(1335)
+        w,h=4,3
+        values=[[10,40,80,120],[30,60,100,140],[50,90,160,240]]
+        # Encode rows with alternating Sub and Up. Oracle uses decoded planes.
+        raw=bytearray()
+        previous=[0]*(w*3)
+        for y,row in enumerate(values):
+            pixels=[v for v in row for _ in range(3)]
+            mode=1 if y%2==0 else 2
+            raw.append(mode)
+            for i,v in enumerate(pixels):
+                predictor=(pixels[i-3] if i>=3 else 0) if mode==1 else previous[i]
+                raw.append((v-predictor)%256)
+            previous=pixels
+        for _ in range(60):
+            l,r=sorted(rng.sample(range(w*8+1),2))
+            t,b=sorted(rng.sample(range(h*8+1),2))
+            l,r,t,b=(F(x,8) for x in (l,r,t,b))
+            area=(r-l)*(b-t)
+            weighted=F(0)
+            for y in range(h):
+                for x in range(w):
+                    dx=max(F(0),min(r,x+1)-max(l,x))
+                    dy=max(F(0),min(b,y+1)-max(t,y))
+                    weighted+=dx*dy*values[y][x]
+            got=fractional_patch_luma(raw,w,h,3,(float(l/w),float(t/h),float(r/w),float(b/h)))
+            self.assertAlmostEqual(got["coverage_pixels"],float(area),places=12)
+            self.assertAlmostEqual(got["mean_luma"],float(weighted/area),places=11)
+
+    def test_fractional_patch_cli_reads_verified_png(self):
+        import json, struct, subprocess, tempfile, zlib
+        raw = bytes([0]+list(range(48)))
+        def chunk(kind, payload):
+            return struct.pack(">I",len(payload))+kind+payload+struct.pack(">I",zlib.crc32(kind+payload))
+        png=(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">2I5B",16,1,8,2,0,0,0))
+             +chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""))
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"capture.png"
+            path.write_bytes(png)
+            command=[sys.executable,str(Path(__file__).resolve().parents[1]/"tools/evidence.py"),
+                     "patch",str(path),"--region",str(.5/16),"0",str(1.5/16),"1"]
+            result=subprocess.run(command,capture_output=True,text=True,timeout=15)
+            self.assertEqual(result.returncode,0,result.stderr)
+            metric=json.loads(result.stdout)["fractional_patch"]
+            # Pixels 0 and 1 each contribute one half of a pixel.
+            expected=(2126*1.5+7152*2.5+722*3.5)/10000
+            self.assertAlmostEqual(metric["mean_luma"],expected)
+            self.assertEqual(metric["coverage_pixels"],1)
+            self.assertEqual(metric["touched_pixels"],2)
